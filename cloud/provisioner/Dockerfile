@@ -1,7 +1,7 @@
 # The provisioner (D-61): docker CLI + compose, talking to Docker only through a restricted API proxy (DOCKER_HOST).
 # Trivy AVD-DS-0002 (no USER) is accepted here only (see .trivyignore): root is needed to chown workspace files;
 # compose drops all caps but CHOWN, FOWNER, DAC_OVERRIDE, sets no-new-privileges; no Docker socket, only a proxy.
-FROM docker:29.10.0-cli
+FROM docker:29.10.1-cli
 # buildx is removed: the provisioner never builds images and the Docker proxy refuses builds.
 # pip and setuptools are removed after install: the provisioner never installs packages at runtime and they carried
 # vendored CVEs.
