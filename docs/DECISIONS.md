@@ -1325,3 +1325,22 @@ just before the hosted service goes live.
 
 **Consequences.** Every image ActuNode runs gets Debian's security fixes when it is built, without waiting for Docker
 Hub. Python 3.15 stays a separate, planned step (Dependabot pull requests held).
+
+## D-71 · Phase 3: build the behaviour suite both interviewees asked for
+7 Dec 2026 · Accepted (founder)
+
+**Context.** Two full discovery answers (an AGV integrator, 18 Nov; a master-control engineer at an AMR company,
+24 Nov) describe the same gap: what breaks is behaviour VDA 5050 leaves open, not the schema, and the tool they wish
+existed is scripted scenarios with pass/fail on the state sequence. D-66, D-68 and D-69 built the single checks; D-69
+left rules over a whole state sequence waiting for an answer on how pass/fail is judged. A follow-up call is now
+agreed. The founder decided to set money questions aside and move toward building.
+
+**Decision.** Phase 3 (weeks 17–24 in PLAN.md): rules over a whole state sequence, a master-control pack, a robot pack,
+map version and factsheet checks, a trial kit for outside teams, trials with the interviewees, the hosted beta, v0.5.0.
+Week 17 starts now with rule designs taken from the spec and the two lists; the call's answer on pass/fail adjusts
+them. Discovery calls drop cost and budget questions and focus on behaviour, pass/fail and a trial on the
+interviewee's own setup (INTERVIEW_GUIDE.md, "Follow-up call").
+
+**Consequences.** The product moves from single checks to a suite an outside team can run. The adapter SDK and edge
+gateway stay unstarted until users ask for them (vision p. 14). Revenue is not tracked in this phase.
+

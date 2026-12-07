@@ -62,6 +62,30 @@ say can reorder weeks 11–16.
 Each week ends with its quality gate (independent review, tests for every fix, e2e in all CI configurations,
 docs), as in Weeks 1–8.
 
+## Phase 3: the behaviour suite (weeks 17–24, written 7 Dec 2026, D-71)
+
+Both people who answered discovery in full asked for the same thing: **scripted scenarios with pass/fail on the
+whole state sequence**, for the behaviour VDA 5050 leaves open (an AGV integrator on the robot side, a master-control
+engineer at an AMR company on the fleet-control side). That is stage 2 of the vision (test infrastructure), earned
+by user demand as p. 14 asks. Phase 3 builds it for both sides and makes it easy for an outside team to run on
+their own test setup in about 30 minutes. Money is not a goal of this phase (vision p. 8: feedback first).
+
+| Week | Objective | Output |
+|---|---|---|
+| 17 | Rules over a whole state sequence | A `rules:` section in a scenario, checked against every state message of a robot for the whole run: lastNodeSequenceId never goes back within an order; orderUpdateId never goes back; headerId increases; a cancelled or paused robot does not move until a new order or `stopPause`; a finished order has no node or edge states and only FINISHED or FAILED actions. The report names the first message that broke a rule and the rule's spec section. |
+| 18 | Master control under test | A scenario pack where ActuNode's simulated robots behave in ways the spec allows and the suite checks what the master control does next: a failed action (order counted as finished, next order sent), a short MQTT disconnect (same order kept, orderUpdateId continues), error levels (WARNING keeps dispatching, FATAL stops it), several nodes reached in one state, an order refused for another map. |
+| 19 | Robot under test | The robot-side list as a pack: lastNodeId on cancel mid-edge and after a reset, pause and resume between nodes, order update mid-mission, reconnect with the active order, single-node and empty orders. Runs against the simulator and the ROS 2 robot; report in the conformance docs. |
+| 20 | Map version and factsheet vs reality | `mapVersion` modelled in the simulator and checked; a check that compares a robot's factsheet (declared actions, speeds, limits) with what it actually does in a run. |
+| 21 | Trial kit | One command that runs a pack against an outside broker (`actunode suite run --side master-control\|robot --broker …`), a shareable report (HTML and JUnit), and a "30-minute trial" guide written for someone who has never seen ActuNode. |
+| 22 | Trials with the people who asked | Scenario packs built from each interviewee's own list, run with them on their test setup; what fails or is missing goes back into weeks 17–21. |
+| 23 | Hosted beta | ActuNode Cloud live (waits on the founder's accounts, docs/HOSTED_DEPLOY.md), so a trial needs no Docker install. |
+| 24 | Release | Quality gate, v0.5.0, a blog post "What VDA 5050 leaves open" built from the failure catalogue. |
+
+**What the founder does alongside (not code):** the follow-up call (questions in docs/discovery/INTERVIEW_GUIDE.md,
+"Follow-up call"); ask each interviewee how they judge pass/fail today and whether they would run a pack on a test
+setup; ask each for one introduction; the hosted accounts; the ROS Discourse sign-in for the two held contacts;
+publishing the blog drafts. Answers can reorder weeks 18–22.
+
 ## After Phase 2: the vision's longer road (plan pp. 7, 9, 10, 14; added 20 Nov 2026)
 
 Phases 1 and 2 cover the vision's first two time steps. The rest, as the vision states it, for reference. The vision

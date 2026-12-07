@@ -72,3 +72,19 @@ Follow-up agreed:
 
 After every 5 interviews: write a short summary of repeated pain points in
 [PROGRESS.md](../PROGRESS.md) under the session log, and note what changes in the plan, if anything.
+
+## Follow-up call (someone who already answered in writing)
+
+Goal: turn a written list of problems into a scenario pack they will run. 20–30 minutes. Don't demo before minute 20.
+
+- "You wrote about [their problem]. Take the last time it happened: how did you notice, and how did you fix it?"
+- "Which of the problems on your list cost the most time? Found in the lab or on site?"
+- "How do you decide today that an integration passed? What do you look at?" (Shapes the pass/fail rules.)
+- "What do you test with before going on site, and what does it miss?"
+- "Have you tried another VDA 5050 test tool or simulator? Why did you keep or drop it?"
+- Only if they ask: run one of their own problems as a scenario.
+- Close: "Could you point a pack built from your list at your test setup for 30 minutes in the next two weeks?"
+  and "Who else hits these problems? Could you introduce me to one person?"
+
+Write notes within the hour: their words, what they judge pass/fail on, the trial answer, any introduction.
+
