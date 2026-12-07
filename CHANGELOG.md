@@ -4,6 +4,12 @@ What changed, per commit, newest first. Status and plans are in [docs/PROGRESS.m
 
 ## Unreleased
 
+- CLI: scenarios can check rules over a robot's whole state-message sequence with `rules: all` or a list of rule
+  names (week 17, D-71): `header_id_increases` (a reset is allowed after a connection loss), `last_node_never_goes_back`,
+  `order_update_never_goes_back`, `paused_robot_stands_still` and `finished_means_stopped`. The result is a last line
+  of the report and the JUnit XML; any violation fails the scenario. Added to `cancel_and_resume.yaml` and
+  `disconnect_during_mission.yaml`. The scenario format stays version 1. The live feed now reports an error, instead of silently
+  checking a partial sequence, when a run outlasts the 50,000 messages it keeps.
 - Lab and hosted service: the TLS certificate job and the hosted backup run in ActuNode's own images (backend and
   control plane) instead of Docker Hub's `python:3.12-slim`, so they get Debian's zlib fix (CVE-2026-85091) at build
   time; the zlib exception is gone from `.trivyignore` (D-70).

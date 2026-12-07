@@ -189,3 +189,28 @@ def test_speed_and_batched_state_scenarios_take_float_and_int_params_and_clear()
 def test_non_finite_float_params_are_refused_at_parse_time(value):
     text = f"name: x\nsteps:\n  - inject: {{robot: r, failure: SPEED, params: {{m_per_s: {value}}}}}"
     assert "params" in errors(text)
+
+
+def _rules_scenario(rules_line: str, steps: str = "  - expect: {robot: robot_01, status: IDLE}\n"):
+    return parse(f"name: t\n{rules_line}\nsteps:\n{steps}", Path("t.yaml"))
+
+
+def test_rules_all_or_a_list():
+    from actunode.rules import RULES
+
+    everything = _rules_scenario("rules: all")
+    assert everything.rules == tuple(RULES) and everything.uses_messages
+    some = _rules_scenario("rules: [header_id_increases, finished_means_stopped]")
+    assert some.rules == ("header_id_increases", "finished_means_stopped") and some.uses_messages
+    assert _rules_scenario("").rules == () and not _rules_scenario("").uses_messages
+
+
+@pytest.mark.parametrize("line", ["rules: [nope]", "rules: nope", "rules: []", "rules: 3"])
+def test_rules_unknown_or_empty_lists_the_valid_names(line):
+    with pytest.raises(ScenarioError, match="rules: .*header_id_increases"):
+        _rules_scenario(line)
+
+
+def test_rules_need_a_robot():
+    with pytest.raises(ScenarioError, match="addresses no robot"):
+        _rules_scenario("rules: all", "  - wait: 1\n")

@@ -290,3 +290,51 @@ def test_cleanup_clears_speed_and_batched_state_a_scenario_left_on(clock):
     result, _ = run(stack, clock, scenario(steps))
     assert result.cleanup == ["cleared BATCHED_STATE on robot_01", "cleared SPEED on robot_01"]
     assert ("failure", "robot_01", "SPEED", "clear", None) in stack.calls
+
+
+def _state_message(at, header, robot_id="robot_01", **fields):
+    payload = {"headerId": header, "timestamp": f"t{header}", **fields}
+    return at, {"topic": f"uagv/v2/ActuNode/{robot_id}/state", "payload": payload}
+
+
+def test_rules_run_after_the_last_step_and_a_violation_fails_the_scenario(clock):
+    from actunode.report import step_log
+
+    stack = FakeStack(clock, messages=[_state_message(0.5, 1), _state_message(1.0, 2), _state_message(1.5, 2)])
+    text = scenario(
+        "  - wait: 2\n  - expect: {robot: robot_01, status: IDLE}",
+        "rules: [header_id_increases, finished_means_stopped]\n",
+    )
+    result, seen = run(stack, clock, text)
+    assert result.outcome == FAILED
+    assert [s.outcome for s in result.steps] == [PASSED, PASSED, FAILED]
+    assert result.steps[-1].text == "rules: 2 rules over 3 state messages from robot_01"
+    assert "header_id_increases: headerId repeated: 2 after 2" in result.steps[-1].message
+    assert seen == result.steps  # shown live like any step
+    assert "FAIL  3. rules: 2 rules over 3 state messages" in step_log(result)
+    assert "headerId 2, timestamp t2" in step_log(result)
+
+
+def test_rules_pass_and_ignore_other_robots(clock):
+    stack = FakeStack(
+        clock, messages=[_state_message(0.5, 1), _state_message(0.6, 1, "robot_02"), _state_message(1, 2)]
+    )
+    result, _ = run(stack, clock, scenario("  - wait: 2\n  - expect: {robot: robot_01, status: IDLE}", "rules: all\n"))
+    assert result.outcome == PASSED, result.message
+    assert result.steps[-1].text == "rules: 5 rules over 2 state messages from robot_01"
+
+
+def test_rules_are_evaluated_when_a_step_failed_too(clock):
+    stack = FakeStack(clock, messages=[_state_message(0.5, 2), _state_message(1.0, 1)])
+    result, _ = run(stack, clock, scenario("  - expect: {robot: robot_01, status: MOVING, within: 1}", "rules: all\n"))
+    assert result.outcome == FAILED and result.message.startswith("step 1")
+    assert [s.outcome for s in result.steps] == [FAILED, FAILED]
+
+
+def test_a_feed_that_lost_messages_makes_the_rules_step_and_message_steps_errors(clock):
+    stack = FakeStack(clock, messages=[_state_message(0.5, 1)])
+    stack.feed_error = "the live feed kept only the last 3 messages"
+    result, _ = run(stack, clock, scenario("  - expect: {robot: robot_01, status: IDLE}", "rules: all\n"))
+    assert result.steps[-1].outcome == ERROR and "kept only" in result.steps[-1].message
+    result, _ = run(stack, clock, scenario("  - expect: {message: {topic: a}, within: 1}"))
+    assert result.outcome == ERROR

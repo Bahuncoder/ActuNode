@@ -197,6 +197,7 @@ class Feed:
         self._clock = clock
         self._messages: deque[tuple[float, dict]] = deque(maxlen=FEED_MESSAGES)
         self._lock = threading.Lock()
+        self._dropped_at = float("-inf")  # arrival time of the newest message pushed out of the full deque
         self.error: str | None = None
         options = {"ssl": ssl_context} if url.startswith("wss://") and ssl_context else {}
         for attempt in range(1, FEED_ATTEMPTS + 1):
@@ -233,6 +234,8 @@ class Feed:
                 message = event.get("message") if isinstance(event, dict) and event.get("type") == "message" else None
                 if isinstance(message, dict) and isinstance(message.get("topic"), str):
                     with self._lock:
+                        if len(self._messages) == self._messages.maxlen:
+                            self._dropped_at = self._messages[0][0]
                         self._messages.append((self._clock(), message))
         except ConnectionClosed as error:
             close = error.rcvd
@@ -248,6 +251,11 @@ class Feed:
         if self.error:
             raise StackError(self.error)
         with self._lock:
+            if self._dropped_at >= start:
+                raise StackError(
+                    f"the live feed kept only the last {FEED_MESSAGES} messages and dropped some that arrived after "
+                    "this point, so the check cannot see the whole run; shorten the scenario or run it in a quieter lab"
+                )
             return [message for at, message in self._messages if at >= start]
 
     def close(self) -> None:

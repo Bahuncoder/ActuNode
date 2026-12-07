@@ -76,6 +76,7 @@ name: P-1042 blocked on the way to storage     # required
 description: free text                         # optional
 vda_version: "2"                               # optional: "2" or "3"; default: what the lab runs
 manufacturer: Acme                             # optional: the robots' manufacturer; default: ActuNode
+rules: all                                     # optional: `all` or a list of rule names (see "Rules over the whole run")
 steps:                                         # required, at least one
   - send_mission: {robot: robot_01, source: RECEIVING_DOOR_2, destination: STORAGE_A17, load: P-1042, as: p1042}
   - expect: {robot: robot_01, order: p1042, status: MOVING, within: 15}
@@ -154,6 +155,25 @@ as text.
 If the live feed closes during a scenario (for example the lab restarts), the scenario reports that it
 could not run (exit code 3) rather than passing or failing on messages it can no longer see.
 
+### Rules over the whole run
+
+`rules: all` (or a list such as `rules: [last_node_never_goes_back, header_id_increases]`) checks the robot's
+whole sequence of state messages, from the start of the scenario to the end of its last step, which no single
+`expect` sees. Every robot the scenario addresses is checked (a scenario with `rules` must address at least one).
+The rules are evaluated after the last step, also when a step failed, and appear as a last line of the report
+(`rules: 5 rules over 212 state messages from robot_01`, in the JUnit XML too). Any violation fails the scenario;
+only the first violation of each rule per robot is reported, with the offending message's `headerId` and
+`timestamp`. An unknown rule name or an empty list is an error that lists the valid names. A scenario with `rules`
+uses the live feed (see Message expectations). If a busy lab sends more messages than the feed keeps (50,000), the check reports an error instead of judging a partial sequence. A rule that needs a field a message lacks skips that message.
+
+| Rule | Fails when |
+| --- | --- |
+| `header_id_increases` | `headerId` does not strictly increase between two state messages. A decrease or repeat is allowed when a connection message other than `ONLINE` (`OFFLINE`, `CONNECTIONBROKEN`) arrived between them: a restarted or reconnected robot starts again. |
+| `last_node_never_goes_back` | `lastNodeSequenceId` decreases while `orderId` stays the same (and is not empty). |
+| `order_update_never_goes_back` | `orderUpdateId` decreases while `orderId` stays the same (and is not empty). |
+| `paused_robot_stands_still` | Between two consecutive state messages that both report `paused: true`, the position (`agvPosition` x, y; skipped when either lacks it) moves more than 0.05 m, or `driving` is true in either. |
+| `finished_means_stopped` | A state message with empty `nodeStates` and `edgeStates` (no order, or it finished or was cancelled) reports `driving: true`. |
+
 ### Status checks and robots other than ActuNode's
 
 `status` reads ActuNode's own `missionStatus` field, which only ActuNode's simulated robots report.
@@ -193,9 +213,9 @@ The format `%U %t %p` cannot represent a topic containing a space, or a payload 
 |---|---|
 | `p1042_blocked_path.yaml` | The pitch demo's incident: blocked on the way, stopped and reporting it, completes once cleared |
 | `low_battery_during_mission.yaml` | `batteryLow` is a warning, not a stop: the robot finishes its job |
-| `disconnect_during_mission.yaml` | Broken connection announced by the broker's last will; the robot comes back ONLINE and completes the same order |
+| `disconnect_during_mission.yaml` | Broken connection announced by the broker's last will; the robot comes back ONLINE and completes the same order; `rules: all` |
 | `invalid_traffic.yaml` | Four kinds of bad message, each flagged by its own validation rule; the robot's valid messages still count |
-| `cancel_and_resume.yaml` | `cancelOrder` (seen on the wire) stops the robot, it stays stopped, and a new order completes |
+| `cancel_and_resume.yaml` | `cancelOrder` (seen on the wire) stops the robot, it stays stopped, and a new order completes; `rules: all` |
 | `unresponsive_robot.yaml` | A robot that hangs: still ONLINE, no state, a mission sent meanwhile is lost; then it answers again |
 
 They run in sequence against one lab (about 3 minutes) and leave the robots free for the next one.

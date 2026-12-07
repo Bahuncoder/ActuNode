@@ -2,6 +2,7 @@
 # last will (CONNECTIONBROKEN); the robot keeps driving, comes back ONLINE and still finishes the same order.
 #
 #   actunode test scenarios/disconnect_during_mission.yaml
+rules: all
 name: Disconnect during a mission
 description: >
   robot_03 drives from Receiving Door 1 to Loading Dock 1. Its connection drops abruptly for 5 s: the

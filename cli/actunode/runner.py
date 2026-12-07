@@ -7,6 +7,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from actunode.client import RequestFailed, StackError
+from actunode.rules import check as check_rules
+from actunode.rules import count_states
 from actunode.scenario import (
     CancelMission,
     Clear,
@@ -196,7 +198,7 @@ class Runner:
 
             # Message expectations look at messages since the previous step began (D-46): the expect that
             # follows an inject sees what the inject caused, even what arrived before the expect started.
-            previous_started = self.clock()
+            previous_started = rules_since = self.clock()
             for number, step in enumerate(scenario.steps, start=1):
                 step_result = StepResult(number, step.describe(), PASSED)
                 step_started = self.clock()
@@ -219,6 +221,7 @@ class Runner:
                         StepResult(n, s.describe(), SKIPPED) for n, s in enumerate(scenario.steps, 1) if n > number
                     ]
                     break
+            self._check_rules(scenario, result, rules_since)
         finally:
             # Also on Ctrl-C: leave the robots as the scenario found them, for the next scenario and for people;
             # then stop the recording, so it contains the cleanup too.
@@ -238,6 +241,41 @@ class Runner:
                     finally:
                         result.seconds = self.clock() - started
         return result
+
+    def _check_rules(self, scenario: Scenario, result: ScenarioResult, since: float) -> None:
+        """Rules over each robot's whole message sequence since the scenario started, shown as a last pseudo-step."""
+        if not scenario.rules:
+            return
+        try:
+            messages = self.feed.since(since)
+        except StackError as error:
+            messages, problem = [], str(error)
+        else:
+            problem = ""
+        for robot, manufacturer in scenario.robots:
+            own = []
+            for m in messages:
+                levels = str(m.get("topic", "")).split("/")
+                if (
+                    len(levels) == 5
+                    and levels[3] == robot
+                    and manufacturer in (None, levels[2])
+                    and self.vda in (None, levels[1].removeprefix("v"))
+                ):
+                    own.append(m)
+            number = len(result.steps) + 1
+            text = f"rules: {len(scenario.rules)} rules over {count_states(own)} state messages from {robot}"
+            if problem:
+                step = StepResult(number, text, ERROR, message=problem)
+            else:
+                found = check_rules(robot, own, scenario.rules)
+                step = StepResult(
+                    number, text, FAILED if found else PASSED, message="; ".join(v.describe() for v in found)
+                )
+            result.steps.append(step)
+            self.on_step(step)
+            if step.outcome != PASSED and result.outcome == PASSED:
+                result.outcome, result.message = step.outcome, f"step {number} ({step.text}): {step.message}"
 
     def _step(self, step: Step) -> None:
         if isinstance(step, SendMission):

@@ -31,6 +31,8 @@ from pydantic import (
     model_validator,
 )
 
+from actunode.rules import RULES
+
 MAX_FILE_BYTES = 1_000_000
 MAX_STEPS = 1000
 MAX_SECONDS = 3600
@@ -280,10 +282,11 @@ class Scenario:
     vda_version: str | None
     steps: tuple[Step, ...]
     manufacturer: str | None = None  # of every step that names none
+    rules: tuple[str, ...] = ()  # checked over the robots' whole state-message sequence (D-71)
 
     @property
     def uses_messages(self) -> bool:
-        return any(
+        return bool(self.rules) or any(
             isinstance(step, _Conditions) and (step.message or (step.validation and step.validation.robot))
             for step in self.steps
         )
@@ -310,6 +313,20 @@ class _Header(_Strict):
     vda_version: Literal["2", "3"] | None = None
     manufacturer: Name | None = None
     steps: list[Any] = Field(min_length=1, max_length=MAX_STEPS)  # each checked by _step, numbered from 1
+    rules: tuple[str, ...] = ()  # `all` or a list of rule names
+
+    @field_validator("rules", mode="before")
+    @classmethod
+    def _rules(cls, value):
+        valid = f"valid rules: all, {', '.join(RULES)}"
+        if value == "all":
+            return tuple(RULES)
+        if not isinstance(value, list) or not value:
+            raise ValueError(f"give `all` or a non-empty list of rule names ({valid})")
+        unknown = [str(v) for v in value if v not in RULES]
+        if unknown:
+            raise ValueError(f"unknown rule {', '.join(repr(u) for u in unknown)} ({valid})")
+        return tuple(dict.fromkeys(value))
 
     @field_validator("version")
     @classmethod
@@ -423,9 +440,16 @@ def parse(text: str, path: Path) -> Scenario:
         if isinstance(step, _Conditions) and step.order and step.order not in named:
             kind = "expect" if isinstance(step, Expect) else "never"
             problems.append(f"steps[{index}].{kind}.order: no earlier send_mission is named {step.order!r} (use `as:`)")
+    scenario = Scenario(
+        path, header.name, header.description, header.vda_version, tuple(steps), header.manufacturer, header.rules
+    )
+    if header.rules and not scenario.robots:
+        problems.append(
+            "rules: the scenario addresses no robot, so there is nothing to check (give a step with `robot`)"
+        )
     if problems:
         raise ScenarioError("\n".join(problems))
-    return Scenario(path, header.name, header.description, header.vda_version, tuple(steps), header.manufacturer)
+    return scenario
 
 
 def load(path: Path) -> Scenario:

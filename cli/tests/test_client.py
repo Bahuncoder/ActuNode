@@ -163,3 +163,17 @@ def test_token_from_file_or_environment(tmp_path, monkeypatch):
     assert read_token(token) is None
     with pytest.raises(StackError, match="cannot read token file"):
         read_token(tmp_path / "missing")
+
+
+def test_feed_refuses_a_window_that_lost_messages():
+    from collections import deque
+
+    from actunode import client
+
+    feed = object.__new__(client.Feed)
+    feed.error, feed._lock = None, __import__("threading").Lock()
+    feed._messages = deque([(3.0, {"n": 3}), (4.0, {"n": 4})], maxlen=2)
+    feed._dropped_at = 2.0  # a message from t=2 was pushed out
+    assert [m["n"] for m in feed.since(2.5)] == [3, 4]  # dropped before the window: complete
+    with pytest.raises(client.StackError, match="kept only the last"):
+        feed.since(2.0)
