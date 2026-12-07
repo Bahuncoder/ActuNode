@@ -1,0 +1,38 @@
+# The robot's connection drops for a few seconds in the middle of a leg: does your master control carry on?
+#
+#   1. your master control drives robot_03 (its own login: README, "Connecting your fleet manager")
+#      and extends orders while the robot drives (order updates), as on a dense map
+#   2. actunode test packs/master-control/short_disconnect.yaml
+#
+# With the example fleet manager in examples/fleet_manager (--spacing 2 --base 4): --reconnect keep passes; resend fails.
+rules: all
+name: The master control carries on after a short disconnect
+description: >
+  robot_03 drives a leg for the master control under test, which has sent order updates by now. Its connection
+  breaks for 5 s and comes back ONLINE. The master control keeps working on the same order (updates with the
+  same orderId and higher orderUpdateId). One that sends the order again from scratch (orderUpdateId 0 on the
+  same orderId) makes the robot answer with an outdated-update error. The leg then ends and the next job goes out.
+
+steps:
+  # The master control has extended an order (its first update) and the robot is driving: the disconnect then hits
+  # an order with updates, wherever the robot started.
+  - expect:
+      robot: robot_03
+      status: MOVING
+      message: {topic: uagv/+/+/robot_03/order, match: {orderUpdateId: 1}}
+      within: 90
+
+  - inject: {robot: robot_03, failure: DISCONNECT, params: {duration_s: 5, mode: broken}}
+  - expect: {robot: robot_03, connection: CONNECTIONBROKEN, within: 10}
+  - expect: {robot: robot_03, connection: ONLINE, within: 20}
+
+  # The robot refuses a lower orderUpdateId on the same order: orderUpdateError.
+  # It stays in the robot's state until the next order, so a message check cannot miss it.
+  - never:
+      message: {topic: uagv/+/+/robot_03/state, match: {errors: [{errorType: orderUpdateError}]}}
+      for: 10
+
+  # The leg ends and the next job goes out: only an idle robot is given one.
+  - expect:
+      message: {topic: uagv/+/+/robot_03/order, match: {orderUpdateId: 0}}
+      within: 90

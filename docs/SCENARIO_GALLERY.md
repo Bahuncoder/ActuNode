@@ -19,15 +19,18 @@ for all six; they leave the robots free for the next one. CI runs them on every 
 | [cancel_and_resume.yaml](../scenarios/cancel_and_resume.yaml) | `cancelOrder` seen on the wire stops the robot; it stays stopped; a new order completes | robot_01 | ~45 s |
 | [unresponsive_robot.yaml](../scenarios/unresponsive_robot.yaml) | A robot that hangs: still ONLINE, no state, a mission sent meanwhile lost, then it answers again | robot_02 | ~7 s |
 
-## Testing a fleet manager (`examples/fleet_manager/`)
+## Testing a master control (`packs/master-control/`, the example in `examples/fleet_manager/`)
 
 Need: the lab and a fleet manager driving robot_03 with its own login (the example one, or yours).
 
 | File | What it proves | Takes |
 |---|---|---|
-| [blocked_path_reaction.yaml](../examples/fleet_manager/blocked_path_reaction.yaml) | The plan's question: when an aisle is blocked, does the fleet manager cancel, reroute (a new order) or escalate (startPause) within 10 s? The example passes with `cancel`, `reroute`, `escalate` and fails with `ignore` | ~15 s |
-| [base_extension.yaml](../examples/fleet_manager/base_extension.yaml) | On a dense route, a robot driving 2 m/s (`SPEED`) never stops at the end of its released base: no state with `driving: false`, `newBaseRequest: true` and status WAITING for 30 s, so the fleet manager extends the base in time. The example (`--spacing 2 --base 4`) passes with `--extend early` and fails with `--extend late` | ~30 s |
-| [several_nodes_per_state.yaml](../examples/fleet_manager/several_nodes_per_state.yaml) | A robot that sends its state only every 3 s (`BATCHED_STATE`) reports several nodes passed in one message; the fleet manager keeps going instead of cancelling (no `cancelOrder` for 30 s). The example (`--spacing 2`) passes with `--progress any` and fails with `--progress strict` | ~30 s |
+| [blocked_path_reaction.yaml](../packs/master-control/blocked_path_reaction.yaml) | The plan's question: when an aisle is blocked, does the fleet manager cancel, reroute (a new order) or escalate (startPause) within 10 s? The example passes with `cancel`, `reroute`, `escalate` and fails with `ignore` | ~15 s |
+| [base_extension.yaml](../packs/master-control/base_extension.yaml) | On a dense route, a robot driving 2 m/s (`SPEED`) never stops at the end of its released base: no state with `driving: false`, `newBaseRequest: true` and status WAITING for 30 s, so the fleet manager extends the base in time. The example (`--spacing 2 --base 4`) passes with `--extend early` and fails with `--extend late` | ~30 s |
+| [several_nodes_per_state.yaml](../packs/master-control/several_nodes_per_state.yaml) | A robot that sends its state only every 3 s (`BATCHED_STATE`) reports several nodes passed in one message; the fleet manager keeps going instead of cancelling (no `cancelOrder` for 30 s). The example (`--spacing 2`) passes with `--progress any` and fails with `--progress strict` | ~30 s |
+| [failed_action.yaml](../packs/master-control/failed_action.yaml) | The next drop fails (`ACTION_FAILURE`) and the order still ends; the master control sends the next job (a pick order) within 30 s. The example passes with `--failed-action finished` and fails with `stuck` (waits for every action to be FINISHED) | ~1-2 min |
+| [error_levels.yaml](../packs/master-control/error_levels.yaml) | A WARNING error (`ERROR`): jobs keep going. A FATAL one, with the stuck order cancelled: no order for 15 s; after clearing, jobs resume. The example passes with `--errors level` and fails with `strict` (holds on any error) and `ignore` (sends during FATAL) | ~1-2 min |
+| [short_disconnect.yaml](../packs/master-control/short_disconnect.yaml) | The connection breaks for 5 s mid-leg (`DISCONNECT`); no `orderUpdateError` follows and the leg ends with the next job. The example (`--spacing 2 --base 4`) passes with `--reconnect keep` and fails with `resend` (orderUpdateId 0 again) | ~1 min |
 
 ## VDA 5050 2.x conformance for any robot (`conformance/vda5050-2/`)
 

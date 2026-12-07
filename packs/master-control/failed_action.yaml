@@ -1,0 +1,28 @@
+# A pick or drop fails at the end of a leg: does your master control still send the next job?
+#
+#   1. your master control drives robot_03 (its own login: README, "Connecting your fleet manager")
+#      with jobs that pick up at one location and drop at another
+#   2. actunode test packs/master-control/failed_action.yaml
+#
+# With the example fleet manager in examples/fleet_manager: --failed-action finished passes; stuck fails.
+rules: all
+name: The master control sends the next job after a failed action
+description: >
+  robot_03 drives jobs for the master control under test. ActuNode makes the next drop fail: the robot reports
+  the action FAILED, and the order still ends (nothing left to drive). A master control that waits for every
+  action to be FINISHED never sends the next job; a good one does, within 30 s.
+
+steps:
+  - expect: {robot: robot_03, status: MOVING, within: 60}
+
+  # The robot drops what it carries; if it carries nothing, the next job picks first: up to two legs of about 36 s.
+  - inject: {robot: robot_03, failure: ACTION_FAILURE, params: {action_type: drop}}
+  - expect:
+      message: {topic: uagv/+/+/robot_03/state, match: {actionStates: [{actionType: drop, actionStatus: FAILED}]}}
+      within: 120
+
+  # The drop was the order's last step: the robot has stopped and its order is over. A good master control sends
+  # the next job, so the robot drives again; one that waits for every action to be FINISHED leaves it standing.
+  - expect: {robot: robot_03, status: MOVING, within: 30}
+
+  - clear: {robot: robot_03, failure: ACTION_FAILURE}

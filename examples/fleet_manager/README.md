@@ -14,7 +14,7 @@ docker compose run --rm mqtt-init add-master example | grep -o 'password=[^ ]*' 
 docker compose up -d --force-recreate mqtt-init mosquitto          # apply the new login
 pip install paho-mqtt
 python examples/fleet_manager/fleet_manager.py --password-file example.pw --policy cancel &
-cli/.venv/bin/actunode test examples/fleet_manager/blocked_path_reaction.yaml
+cli/.venv/bin/actunode test packs/master-control/blocked_path_reaction.yaml
 ```
 
 | `--policy` | What the example does when robot_03 reports `pathBlocked` | Scenario |
@@ -34,6 +34,19 @@ at least 2; the rest is horizon). `--extend late` has no effect without `--base`
 | `--spacing 2 --base 4 --extend late` | extends only once the robot has stopped at the end of its base | **fails**: `driving: false, newBaseRequest: true` seen |
 | `--spacing 2 --progress any` | accepts a state that reports several nodes passed | `several_nodes_per_state.yaml` passes |
 | `--spacing 2 --progress strict` | more than one node passed between two states: logs an error, `cancelOrder` | **fails**: `cancelOrder` seen |
+
+Three more habits, in [`packs/master-control/`](../../packs/master-control/README.md) (run with `--spacing 2 --base 4`).
+The example's orders drop what the robot reports carrying and pick when it carries nothing (from `loads` in its state), so a failed drop is followed by another drop.
+
+| Option | What the example does | Scenario |
+|---|---|---|
+| `--failed-action finished` | an order with nothing left to drive is done, even with a FAILED action | `failed_action.yaml` passes |
+| `--failed-action stuck` | waits until every action is FINISHED: never sends the next job after a FAILED one | **fails** |
+| `--errors level` | holds new orders during a FATAL error only | `error_levels.yaml` passes |
+| `--errors strict` | holds new orders during any error, a warning too | **fails** |
+| `--errors ignore` | sends orders during a FATAL error | **fails** |
+| `--reconnect keep` | after the connection is back, goes on with the same order | `short_disconnect.yaml` passes |
+| `--reconnect resend` | sends the order again from scratch (`orderUpdateId` 0): the robot rejects it | **fails** |
 
 Both scenarios make the robot fast (`SPEED`, 2 m/s); the second also batches its state (`BATCHED_STATE`, one
 state every 3 s). Order-update rejections the robot reports are logged.

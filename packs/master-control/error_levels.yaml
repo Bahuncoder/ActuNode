@@ -1,0 +1,36 @@
+# Errors on the robot: does your master control tell a warning from a fatal error?
+#
+#   1. your master control drives robot_03 (its own login: README, "Connecting your fleet manager")
+#   2. actunode test packs/master-control/error_levels.yaml
+#
+# With the example fleet manager in examples/fleet_manager: --errors level passes; strict and ignore fail.
+rules: all
+name: The master control keeps dispatching through a warning and holds orders during a fatal error
+description: >
+  robot_03 drives jobs for the master control under test. ActuNode adds a WARNING error to its state: the master
+  control keeps sending jobs (one that withholds orders on any error fails). Then a FATAL error, with the
+  stuck order cancelled so the robot is free: no order for 15 s (one that ignores FATAL fails). Once the
+  error is cleared, the jobs go on.
+
+steps:
+  - expect: {robot: robot_03, status: MOVING, within: 60}
+
+  - inject: {robot: robot_03, failure: ERROR, params: {level: WARNING}}
+  # The leg ends (about 36 s) and a new job is sent: a new order, sent after the injection.
+  - expect:
+      message: {topic: uagv/+/+/robot_03/order, match: {orderUpdateId: 0}}
+      within: 90
+  - expect: {robot: robot_03, status: MOVING, within: 15}
+  - clear: {robot: robot_03, failure: ERROR}
+
+  # The robot stops where it is. Cancel its order, as an operator would: it is free and reports FATAL.
+  - inject: {robot: robot_03, failure: ERROR, params: {level: FATAL}}
+  - expect: {robot: robot_03, error: {type: injectedError, level: FATAL}, within: 10}
+  - cancel_mission: {robot: robot_03}
+  - expect: {robot: robot_03, status: [CANCELLED, IDLE], within: 10}
+  - never:
+      message: {topic: uagv/+/+/robot_03/order, match: {orderUpdateId: 0}}
+      for: 15
+
+  - clear: {robot: robot_03, failure: ERROR}
+  - expect: {robot: robot_03, status: MOVING, within: 30}

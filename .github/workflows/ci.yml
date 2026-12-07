@@ -137,7 +137,7 @@ jobs:
             --vda "$ACTUNODE_VDA_VERSION" --policy cancel --spacing 2 --base 4 --max-seconds 900 > test-results/fleet-manager.log 2>&1 &
       - name: Fleet manager scenarios
         env:
-          ACTUNODE_SCENARIOS: ./examples/fleet_manager
+          ACTUNODE_SCENARIOS: ./packs/master-control
         run: docker compose run --rm runner test scenarios/ --vda-version "$ACTUNODE_VDA_VERSION" --junit test-results/fleet-manager.xml
       - name: Summary
         if: always()

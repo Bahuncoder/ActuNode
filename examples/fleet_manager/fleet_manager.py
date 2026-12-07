@@ -20,6 +20,14 @@ A dense map and habits of real fleet managers, each a good and a bad option (sce
     --extend early|late      extend the base while the robot is still driving (early), or only once it has
                              stopped at the end of it (late: a fast robot waits there)
     --progress any|strict    strict treats a state that reports several nodes passed at once as a lost position
+    --failed-action finished|stuck
+                             stuck waits until every action of the order is FINISHED, so one FAILED action
+                             (a pick or drop at the end of each leg) stops the job for good
+    --errors level|strict|ignore
+                             level holds new orders while the robot reports a FATAL error; strict holds them
+                             for any error; ignore keeps sending, also during FATAL
+    --reconnect keep|resend  after the connection broke and is back ONLINE: keep the active order going, or
+                             resend it from scratch (orderUpdateId 0, below the robot's: it must reject that)
 
 Only paho-mqtt is needed (pip install paho-mqtt). Not a product: no safety logic, one robot, straight lines.
 """
@@ -62,15 +70,18 @@ def interpolate(stops: list[tuple[str, float, float]], spacing: float) -> list[t
     return out
 
 
-def build(stops, map_id: str, released: int, first: int = 0) -> tuple[list[dict], list[dict]]:
+def build(
+    stops, map_id: str, released: int, first: int = 0, last_action: dict | None = None
+) -> tuple[list[dict], list[dict]]:
     """Nodes (sequenceId 2*i) and edges (2*i+1) from node `first` on; the first `released` nodes of the whole
-    order are released, the rest is horizon (edges follow the node they lead to)."""
+    order are released, the rest is horizon (edges follow the node they lead to). `last_action` runs at the
+    last node (the destination)."""
     nodes = [
         {
             "nodeId": name,
             "sequenceId": 2 * i,
             "released": i < released,
-            "actions": [],
+            "actions": [last_action] if last_action and i == len(stops) - 1 else [],
             "nodePosition": {"x": px, "y": py, "mapId": map_id},
         }
         for i, (name, px, py) in enumerate(stops)
@@ -123,6 +134,9 @@ class FleetManager:
         base: int = 0,
         extend: str = "early",
         progress: str = "any",
+        failed_action: str = "finished",
+        errors: str = "level",
+        reconnect: str = "keep",
     ):
         self.client = client
         self.version = "2.1.0" if vda == "2" else "3.0.0"
@@ -130,6 +144,9 @@ class FleetManager:
         self.prefix = f"uagv/v{vda}/{manufacturer}/{robot}"
         self.route, self.policy = route, policy
         self.spacing, self.base, self.extend, self.progress = spacing, base, extend, progress
+        self.failed_action, self.errors, self.reconnect = failed_action, errors, reconnect
+        self.connection_lost = False
+        self.final_action: dict | None = None
         self.stops: list[tuple[str, float, float]] = []
         self.map_id = "warehouse"
         self.released = 0  # nodes of the current order released so far
@@ -186,9 +203,18 @@ class FleetManager:
             tx, ty = LOCATIONS[destination]
             stops.append(("detour", (x + tx) / 2, min(19.0, (y + ty) / 2 + 3)))
         stops.append((destination, *LOCATIONS[destination]))
+        # Drop what the robot carries, pick when it carries nothing: from its reported loads, as a real master
+        # control does (a failed drop leaves the load on board, and the next job drops it).
+        kind = "drop" if (self.state or {}).get("loads") else "pick"
+        self.final_action = {
+            "actionId": f"{kind}-{self.run}-{self.jobs}",
+            "actionType": kind,
+            "blockingType": "HARD",
+            "actionParameters": [],
+        }
         self.stops, self.map_id, self.update_id = interpolate(stops, self.spacing), map_id, 0
         self.released = min(self.base, len(self.stops)) if self.base else len(self.stops)
-        nodes, edges = build(self.stops, map_id, self.released)
+        nodes, edges = build(self.stops, map_id, self.released, last_action=self.final_action)
         self._send("order", {"orderId": self.order_id, "orderUpdateId": 0, "nodes": nodes, "edges": edges})
         self.sent_at = self.clock()
         self.update_pending = None
@@ -214,10 +240,36 @@ class FleetManager:
         stitch = released - 1
         self.released = min(len(self.stops), released + self.base)
         self.update_id += 1
-        nodes, edges = build(self.stops, self.map_id, self.released, first=stitch)
+        nodes, edges = build(self.stops, self.map_id, self.released, stitch, self.final_action)
         self._send("order", {"orderId": self.order_id, "orderUpdateId": self.update_id, "nodes": nodes, "edges": edges})
         self.update_pending = (self.clock(), released)
         log.info("order %s: base extended to %d of %d nodes", self.order_id, self.released, len(self.stops))
+
+    def resend(self) -> None:
+        """The bad habit after a reconnect: the whole current order again, orderUpdateId 0."""
+        self.update_id = 0
+        self.released = min(self.base, len(self.stops)) if self.base else len(self.stops)
+        nodes, edges = build(self.stops, self.map_id, self.released, last_action=self.final_action)
+        self._send("order", {"orderId": self.order_id, "orderUpdateId": 0, "nodes": nodes, "edges": edges})
+        self.update_pending = None
+        log.info("order %s: sent again from scratch after the reconnect", self.order_id)
+
+    def on_connection(self, message: dict) -> None:
+        down = ("OFFLINE", "CONNECTIONBROKEN", "CONNECTION_BROKEN")
+        if message.get("connectionState") in down:
+            self.connection_lost = True
+        elif message.get("connectionState") == "ONLINE" and self.connection_lost:
+            self.connection_lost = False
+            state = self.state or {}
+            if self.reconnect == "resend" and self.order_id and state.get("orderId") == self.order_id:
+                if state.get("nodeStates"):
+                    self.resend()
+
+    def holding_for_errors(self, state: dict) -> bool:
+        errors = state.get("errors") or []
+        if self.errors == "strict":
+            return bool(errors)
+        return self.errors == "level" and any(e.get("errorLevel") == "FATAL" for e in errors)
 
     def instant(self, action_type: str) -> None:
         action = {
@@ -251,7 +303,15 @@ class FleetManager:
                 errors = [e.get("errorDescription") for e in state.get("errors") or []]
                 log.error("order %s was not taken by %s: %s", self.order_id, self.robot, errors or "no answer")
                 self.sent_at = None
-        elif idle and not state.get("paused"):
+        elif idle and not state.get("paused") and not self.holding_for_errors(state):
+            # Only its own order's action: states of another order (one someone cancelled, so its actions FAILED)
+            # or of instant actions do not hold it, or the bad option would fail before the failed action it shows.
+            if self.failed_action == "stuck" and self.order_id is not None and state.get("orderId") == self.order_id:
+                own = [
+                    a for a in state.get("actionStates") or [] if a.get("actionId") == self.final_action.get("actionId")
+                ]
+                if any(a.get("actionStatus") != "FINISHED" for a in own):
+                    return  # waits for its action to be FINISHED: a FAILED one never will be
             if self.position() is None:  # an order needs a start position: wait until the robot reports one
                 if not self.warned_no_position:
                     self.warned_no_position = True
@@ -347,6 +407,18 @@ def main() -> None:
         "--progress", choices=("any", "strict"), default="any",
         help="strict: cancel the order when a state reports several nodes passed at once",
     )  # fmt: skip
+    parser.add_argument(
+        "--failed-action", choices=("finished", "stuck"), default="finished",
+        help="stuck: wait for every action of the order to be FINISHED before the next job",
+    )  # fmt: skip
+    parser.add_argument(
+        "--errors", choices=("level", "strict", "ignore"), default="level",
+        help="hold new orders during a FATAL error (level), during any error (strict), or never (ignore)",
+    )  # fmt: skip
+    parser.add_argument(
+        "--reconnect", choices=("keep", "resend"), default="keep",
+        help="resend: send the active order again from scratch once the connection is back",
+    )  # fmt: skip
     parser.add_argument("--max-seconds", type=float, help="stop after this long (default: until Ctrl-C)")
     args = parser.parse_args()
     if args.spacing and args.spacing < 0.5:
@@ -370,6 +442,9 @@ def main() -> None:
         args.base,
         args.extend,
         args.progress,
+        args.failed_action,
+        args.errors,
+        args.reconnect,
     )
 
     def on_message(_client, _userdata, message):
@@ -379,7 +454,10 @@ def main() -> None:
             return  # a fleet manager must survive a malformed message
         if isinstance(state, dict):
             try:
-                manager.on_state(state)
+                if message.topic.endswith("/connection"):
+                    manager.on_connection(state)
+                else:
+                    manager.on_state(state)
             except Exception:  # paho would stop its network thread silently; a fleet manager must keep going
                 log.exception("could not handle a state message")
 
@@ -387,7 +465,7 @@ def main() -> None:
         if reason.is_failure:
             log.error("login refused: %s", reason)
             return
-        client.subscribe(f"{manager.prefix}/state", qos=0)
+        client.subscribe([(f"{manager.prefix}/state", 0), (f"{manager.prefix}/connection", 0)])
         log.info("connected as %s; driving %s (policy: %s)", args.user, manager.prefix, args.policy)
 
     client.on_connect = on_connect

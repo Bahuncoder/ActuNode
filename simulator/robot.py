@@ -2,6 +2,7 @@ import copy
 import json
 import logging
 import math
+import re
 
 from simulator.instant import ID_IN_USE, InstantActions
 from simulator.messages import (
@@ -91,6 +92,8 @@ INVALID_PAYLOAD = "INVALID_PAYLOAD"
 UNRESPONSIVE = "UNRESPONSIVE"
 SPEED = "SPEED"
 BATCHED_STATE = "BATCHED_STATE"
+ACTION_FAILURE = "ACTION_FAILURE"
+ERROR = "ERROR"
 # Below this (and above 0) the state carries a batteryLow error (D-42); the robot keeps driving.
 LOW_BATTERY_THRESHOLD = 20
 DEFAULT_LOW_BATTERY_LEVEL = 15
@@ -103,6 +106,11 @@ DEFAULT_SPEED_M_PER_S = 2.0
 MIN_SPEED_M_PER_S, MAX_SPEED_M_PER_S = 0.1, 5.0
 DEFAULT_BATCH_S = 5
 MIN_BATCH_S, MAX_BATCH_S = 2, 30
+MAX_ACTION_FAILURES = 10
+# errorLevel values each VDA 5050 version has (2.1 state schema: WARNING, FATAL; 3.0 adds URGENT and CRITICAL).
+ERROR_LEVELS = {"v2": ("WARNING", "FATAL"), "v3": ("WARNING", "URGENT", "CRITICAL", "FATAL")}
+ERROR_TYPE_PATTERN = re.compile(r"[A-Za-z0-9_]{1,64}")
+MAX_ERROR_DESCRIPTION = 200
 # The params each failure's inject takes; a clear takes none. Anything else is rejected, not silently defaulted.
 FAILURE_PARAMS = {
     BLOCKED_PATH: (),
@@ -112,6 +120,8 @@ FAILURE_PARAMS = {
     UNRESPONSIVE: ("duration_s",),
     SPEED: ("m_per_s",),
     BATCHED_STATE: ("every_s",),
+    ACTION_FAILURE: ("action_type", "count"),
+    ERROR: ("level", "type", "description"),
 }
 MAX_PENDING_MALFORMED = 10  # per robot; further requests are dropped (S-1)
 
@@ -159,6 +169,10 @@ class Robot(OrderBook, InstantActions):
         self.speed = SPEED_M_PER_S
         self.batched_every_s: int | None = None
         self.batch_timer = 0.0
+        # ACTION_FAILURE: per action type, how many of the next order actions end FAILED.
+        self.action_failures: dict[str, int] = {}
+        # ERROR: the injected error (also in `errors` while injected); a FATAL one stops the robot like batteryEmpty.
+        self.injected_error: dict | None = None
         self.malformed_requests: list[str] = []  # kinds, one malformed state published per tick
         # Set by the publisher while the link is down (or coming back): a DISCONNECT then makes no sense.
         self.link_down = False
@@ -225,10 +239,12 @@ class Robot(OrderBook, InstantActions):
             return False
         if is_update and order.get("orderUpdateId", 0) == self.order_update_id:
             return True  # a duplicate (the same content, or any content in 2.1): ignored
-        if self.battery <= 0:
+        if self.battery <= 0 or self._fatal_injected:
             # An update to a stopped order gets the "robot not available" error (see VersionProfile.order_errors).
             self._reject(
-                order_id, "battery is empty; robot cannot drive", kind=Reject.UNAVAILABLE if is_update else Reject.OTHER
+                order_id,
+                "battery is empty; robot cannot drive" if self.battery <= 0 else "FATAL error; robot cannot drive",
+                kind=Reject.UNAVAILABLE if is_update else Reject.OTHER,
             )
             return False
         # Atomic: if anything unexpected fails half way, the robot stays exactly as it was.
@@ -352,6 +368,10 @@ class Robot(OrderBook, InstantActions):
             return self._speed(action, params)
         if failure == BATCHED_STATE:
             return self._batched_state(action, params)
+        if failure == ACTION_FAILURE:
+            return self._action_failure(action, params)
+        if failure == ERROR:
+            return self._injected_error(action, params)
         if failure == DISCONNECT:
             return self._request_disconnect(params)
         if failure == INVALID_PAYLOAD:
@@ -419,6 +439,65 @@ class Robot(OrderBook, InstantActions):
         self.batched_every_s = every
         self.state_requested = True  # injectedFailures shows at once, not at the next batch
         return f"state message every {every} s"
+
+    def _action_failure(self, action: str, params: dict) -> str:
+        if action == "clear":
+            if not self.action_failures:
+                return "ignored clear: not injected"
+            self.action_failures = {}
+            self.state_requested = True
+            return "pending action failures cleared"
+        action_type = params.get("action_type")
+        count = self._int_param(params, "count", 1, 1, MAX_ACTION_FAILURES)
+        if action_type not in SUPPORTED_ACTIONS or count is None:
+            return (
+                f"ignored ACTION_FAILURE: action_type must be one of {list(SUPPORTED_ACTIONS)} "
+                f"and count an integer from 1 to {MAX_ACTION_FAILURES}"
+            )
+        self.action_failures[action_type] = count  # replaces what was pending for this type
+        self.state_requested = True
+        return f"next {count} {action_type} action(s) will fail"
+
+    def _injected_error(self, action: str, params: dict) -> str:
+        if action == "clear":
+            if self.injected_error is None:
+                return "ignored clear: not injected"
+            self.errors = [e for e in self.errors if e is not self.injected_error]
+            self.injected_error = None
+            self.state_requested = True
+            # A FATAL one is over like batteryEmpty after charging: a stopped (FAILED) order stays until an
+            # update resumes it or a cancelOrder frees the robot.
+            return "error cleared"
+        level, error_type = params.get("level"), params.get("type", "injectedError")
+        description = params.get("description", "")
+        if level not in ERROR_LEVELS[self.vda_major]:
+            return (
+                f"ignored ERROR: level must be one of {list(ERROR_LEVELS[self.vda_major])} in VDA 5050 {self.vda_major}"
+            )
+        if (
+            not isinstance(error_type, str)
+            or not ERROR_TYPE_PATTERN.fullmatch(error_type)
+            or not isinstance(description, str)
+            or len(description) > MAX_ERROR_DESCRIPTION
+        ):
+            return (
+                "ignored ERROR: type must match [A-Za-z0-9_]{1,64} "
+                f"and description be up to {MAX_ERROR_DESCRIPTION} characters"
+            )
+        self.errors = [e for e in self.errors if e is not self.injected_error]
+        self.injected_error = {
+            "errorType": error_type,
+            "errorLevel": level,
+            "errorDescription": description or f"Injected {level} error",
+            "errorReferences": [],
+        }
+        self.errors.append(self.injected_error)
+        self.state_requested = True
+        return f"{level} error {error_type} injected"
+
+    @property
+    def _fatal_injected(self) -> bool:
+        return self.injected_error is not None and self.injected_error["errorLevel"] == "FATAL"
 
     def batch_due(self) -> bool:
         """BATCHED_STATE: is it time for this robot's next state message? Restarts the clock when it is."""
@@ -500,6 +579,8 @@ class Robot(OrderBook, InstantActions):
                 (LOW_BATTERY, self._battery_before_injection is not None),
                 (SPEED, self.speed != SPEED_M_PER_S),
                 (BATCHED_STATE, self.batched_every_s is not None),
+                (ACTION_FAILURE, bool(self.action_failures)),
+                (ERROR, self.injected_error is not None),
             )
             if active
         ]
@@ -539,6 +620,8 @@ class Robot(OrderBook, InstantActions):
         self._advance(dt)
         self._sync_battery_low()
         self._sync_battery_empty()
+        if self.injected_error is not None and not any(e is self.injected_error for e in self.errors):
+            self.errors.append(self.injected_error)  # another error of its type was dropped; this one stays
 
     def _advance(self, dt: float) -> None:
         self._moved = 0.0
@@ -556,7 +639,7 @@ class Robot(OrderBook, InstantActions):
 
         self.charging = False
         # Never drive further than the remaining battery allows.
-        self._drive(min(self.speed * dt, self.battery / BATTERY_PER_METER))
+        self._drive(0.0 if self._fatal_injected else min(self.speed * dt, self.battery / BATTERY_PER_METER))
         self.velocity = self._moved / dt
         if not self.node_states:
             self.mission_status = COMPLETED
@@ -564,6 +647,8 @@ class Robot(OrderBook, InstantActions):
             self.mission_status = WAITING  # decision point: the rest of the order is horizon
         elif self.battery <= 0:
             self._fail_battery_empty()
+        elif self._fatal_injected:
+            self.mission_status = FAILED  # stopped like batteryEmpty; the injected error is already reported
         if self.mission_status != MOVING:
             self.velocity = 0.0  # arrived or stopped: standing still
 
@@ -636,7 +721,12 @@ class Robot(OrderBook, InstantActions):
         for action in self._states_of(ids):
             if action["actionStatus"] not in PENDING:
                 continue
-            if action["actionType"] == "pick" and self.loads:
+            if self.action_failures.get(action["actionType"], 0) > 0:
+                self.action_failures[action["actionType"]] -= 1
+                if not self.action_failures[action["actionType"]]:
+                    del self.action_failures[action["actionType"]]
+                self._set_status(action, "FAILED", f"{action['actionType']} failed: injected failure")
+            elif action["actionType"] == "pick" and self.loads:
                 self._set_status(action, "FAILED", "pick failed: the robot already carries a load")
             elif action["actionType"] == "drop" and not self.loads:
                 self._set_status(action, "FAILED", "drop failed: the robot carries no load")

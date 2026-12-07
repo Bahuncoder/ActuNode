@@ -4,6 +4,15 @@ What changed, per commit, newest first. Status and plans are in [docs/PROGRESS.m
 
 ## Unreleased
 
+- Two more injections for ActuNode's simulated robots (week 18, D-71): `ACTION_FAILURE` (the next N `pick` or `drop`
+  actions end FAILED; the order finishes) and `ERROR` (an error of the chosen level in every state until cleared;
+  `FATAL` stops the robot and refuses orders like an empty battery; the level must exist in the robot's VDA 5050
+  version), in the API, scenarios and the failure panel. Both can be cleared.
+- Master-control pack (week 18, D-71): `packs/master-control/` holds the fleet-manager scenarios (moved from
+  `examples/fleet_manager/`, now with `rules: all`) and a README, plus `failed_action.yaml`, `error_levels.yaml` and
+  `short_disconnect.yaml`. The example fleet manager gets a good and a bad option for each: `--failed-action
+  finished|stuck`, `--errors level|strict|ignore`, `--reconnect keep|resend`; its orders now pick at the first
+  route location and drop at the other. CI runs the pack against the defaults.
 - CLI: scenarios can check rules over a robot's whole state-message sequence with `rules: all` or a list of rule
   names (week 17, D-71): `header_id_increases` (a reset is allowed after a connection loss), `last_node_never_goes_back`,
   `order_update_never_goes_back`, `paused_robot_stands_still` and `finished_means_stopped`. The result is a last line

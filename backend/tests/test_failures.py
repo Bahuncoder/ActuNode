@@ -8,13 +8,15 @@ from app.main import app
 from app.mqtt_state import mqtt_bridge
 
 
-def report(robot_id, status, connection="ONLINE", injected=None):
-    hub.handle_mqtt(f"uagv/v2/ActuNode/{robot_id}/connection", json.dumps({"connectionState": connection}).encode())
+def report(robot_id, status, connection="ONLINE", injected=None, major="v2"):
+    hub.handle_mqtt(
+        f"uagv/{major}/ActuNode/{robot_id}/connection", json.dumps({"connectionState": connection}).encode()
+    )
     extension = {"missionStatus": status}
     if injected is not None:
         extension["injectedFailures"] = injected
     hub.handle_mqtt(
-        f"uagv/v2/ActuNode/{robot_id}/state",
+        f"uagv/{major}/ActuNode/{robot_id}/state",
         json.dumps({"serialNumber": robot_id, "actunode": extension}).encode(),
     )
 
@@ -148,6 +150,14 @@ def test_malformed_state_is_refused_not_a_server_error(client, published, state)
         ("SPEED", {"m_per_s": 0.1}, {"m_per_s": 0.1}),
         ("BATCHED_STATE", None, {"every_s": 5}),
         ("BATCHED_STATE", {"every_s": 30}, {"every_s": 30}),
+        ("ACTION_FAILURE", {"action_type": "pick"}, {"action_type": "pick", "count": 1}),
+        ("ACTION_FAILURE", {"action_type": "drop", "count": 10}, {"action_type": "drop", "count": 10}),
+        ("ERROR", {"level": "FATAL"}, {"level": "FATAL", "type": "injectedError"}),
+        (
+            "ERROR",
+            {"level": "WARNING", "type": "lidar_1", "description": "x" * 200},
+            {"level": "WARNING", "type": "lidar_1", "description": "x" * 200},
+        ),
         ("INVALID_PAYLOAD", None, {"kind": "schema", "count": 1}),
         ("INVALID_PAYLOAD", {"kind": "not-json", "count": 10}, {"kind": "not-json", "count": 10}),
     ],
@@ -164,7 +174,7 @@ def test_new_failures_apply_defaults_work_on_any_status_and_log_params(client, p
     assert client.get("/api/failures").json()[-1]["params"] == expected
 
 
-@pytest.mark.parametrize("failure", ["SPEED", "BATCHED_STATE"])
+@pytest.mark.parametrize("failure", ["SPEED", "BATCHED_STATE", "ACTION_FAILURE", "ERROR"])
 def test_speed_and_batched_state_can_be_cleared(client, published, failure):
     report("fail_14", "IDLE")
     response = client.post("/api/failures", json={"robot_id": "fail_14", "failure": failure, "action": "clear"})
@@ -192,6 +202,8 @@ def test_inject_schema_params_match_the_pydantic_params():
         assert set(branches[name]) == set(model.model_fields), name
     assert branches["SPEED"]["m_per_s"] == {"type": "number", "minimum": 0.1, "maximum": 5.0}
     assert branches["BATCHED_STATE"]["every_s"] == {"type": "integer", "minimum": 2, "maximum": 30}
+    assert branches["ACTION_FAILURE"]["action_type"] == {"enum": ["pick", "drop"]}
+    assert branches["ERROR"]["type"]["pattern"] == "^[A-Za-z0-9_]{1,64}$"
 
 
 def test_blocked_path_command_carries_empty_params(client, published):
@@ -227,6 +239,21 @@ def test_blocked_path_command_carries_empty_params(client, published):
         ("BATCHED_STATE", {"every_s": True}),
         ("BATCHED_STATE", {"every_s": 5.0}),
         ("BATCHED_STATE", {"m_per_s": 2}),
+        ("ACTION_FAILURE", {}),
+        ("ACTION_FAILURE", {"action_type": "charge"}),
+        ("ACTION_FAILURE", {"action_type": "pick", "count": 0}),
+        ("ACTION_FAILURE", {"action_type": "pick", "count": 11}),
+        ("ACTION_FAILURE", {"action_type": "pick", "count": True}),
+        ("ACTION_FAILURE", {"action_type": "pick", "level": "FATAL"}),
+        ("ERROR", {}),
+        ("ERROR", {"level": "SEVERE"}),
+        ("ERROR", {"level": "fatal"}),
+        ("ERROR", {"level": "FATAL", "type": "bad type"}),
+        ("ERROR", {"level": "FATAL", "type": ""}),
+        ("ERROR", {"level": "FATAL", "type": "a" * 65}),
+        ("ERROR", {"level": "FATAL", "description": "x" * 201}),
+        ("ERROR", {"level": "FATAL", "description": 5}),
+        ("ERROR", {"level": "FATAL", "extra": 1}),
         ("INVALID_PAYLOAD", {"kind": "bogus"}),
         ("INVALID_PAYLOAD", {"count": 11}),
         ("INVALID_PAYLOAD", {"count": 0}),
@@ -244,6 +271,21 @@ def test_bad_params_are_422(client, published, failure, params):
     response = client.post("/api/failures", json={"robot_id": "fail_12", "failure": failure, "params": params})
     assert response.status_code == 422
     assert published == []
+
+
+@pytest.mark.parametrize("major, level, expected", [
+    ("v2", "WARNING", 202), ("v2", "FATAL", 202), ("v2", "URGENT", 422), ("v2", "CRITICAL", 422),
+    ("v3", "WARNING", 202), ("v3", "URGENT", 202), ("v3", "CRITICAL", 202), ("v3", "FATAL", 202),
+])  # fmt: skip
+def test_error_level_must_exist_in_the_robots_vda_version(client, published, major, level, expected):
+    report("fail_30", "MOVING", major=major)
+    response = client.post(
+        "/api/failures", json={"robot_id": "fail_30", "failure": "ERROR", "params": {"level": level}}
+    )
+    assert response.status_code == expected
+    if expected == 422:
+        assert "['WARNING', 'FATAL']" in response.json()["detail"] and "v2" in response.json()["detail"]
+        assert published == []
 
 
 def test_param_errors_report_the_field_under_body_params(client, published):
@@ -327,6 +369,10 @@ def test_commands_match_the_shared_contract_fixture_and_the_schema(client, publi
         {"failure": "BATCHED_STATE", "params": {"every_s": 7}},
         {"failure": "SPEED", "action": "clear"},
         {"failure": "BATCHED_STATE", "action": "clear"},
+        {"failure": "ACTION_FAILURE", "params": {"action_type": "pick", "count": 2}},
+        {"failure": "ERROR", "params": {"level": "FATAL", "type": "scannerDirty", "description": "dirty"}},
+        {"failure": "ACTION_FAILURE", "action": "clear"},
+        {"failure": "ERROR", "action": "clear"},
     ]
     for request in requests:
         if request == {"failure": "BLOCKED_PATH", "action": "clear"}:

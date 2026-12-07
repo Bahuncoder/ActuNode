@@ -292,6 +292,16 @@ def test_cleanup_clears_speed_and_batched_state_a_scenario_left_on(clock):
     assert ("failure", "robot_01", "SPEED", "clear", None) in stack.calls
 
 
+def test_cleanup_clears_action_failure_and_error_a_scenario_left_on(clock):
+    stack = FakeStack(clock, [(0, [robot()])])
+    steps = (
+        "  - inject: {robot: robot_01, failure: ACTION_FAILURE, params: {action_type: drop}}\n"
+        "  - inject: {robot: robot_01, failure: ERROR, params: {level: FATAL}}"
+    )
+    result, _ = run(stack, clock, scenario(steps))
+    assert result.cleanup == ["cleared ACTION_FAILURE on robot_01", "cleared ERROR on robot_01"]
+
+
 def _state_message(at, header, robot_id="robot_01", **fields):
     payload = {"headerId": header, "timestamp": f"t{header}", **fields}
     return at, {"topic": f"uagv/v2/ActuNode/{robot_id}/state", "payload": payload}

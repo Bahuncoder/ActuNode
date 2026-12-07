@@ -13,6 +13,8 @@ const FAILURE_ENDS: Record<string, string> = {
   INVALID_PAYLOAD: 'Sends the bad message(s) once; normal traffic goes on.',
   SPEED: 'Drives at the speed set here (normally 1 m/s) until cleared.',
   BATCHED_STATE: 'Sends its state only every N s, not at each node, so one message can report several nodes passed. Until cleared.',
+  ACTION_FAILURE: 'The next N actions of the chosen type end FAILED instead of running. Until they have run, or you clear it.',
+  ERROR: 'Adds this error to every state until cleared. FATAL also stops the robot and refuses orders, as an empty battery does.',
 }
 
 const TYPES = [
@@ -23,7 +25,13 @@ const TYPES = [
   { value: 'UNRESPONSIVE', label: FAILURE_LABELS.UNRESPONSIVE, clearable: false },
   { value: 'SPEED', label: FAILURE_LABELS.SPEED, clearable: true },
   { value: 'BATCHED_STATE', label: FAILURE_LABELS.BATCHED_STATE, clearable: true },
+  { value: 'ACTION_FAILURE', label: FAILURE_LABELS.ACTION_FAILURE, clearable: true },
+  { value: 'ERROR', label: FAILURE_LABELS.ERROR, clearable: true },
 ]
+const ACTION_TYPES = ['pick', 'drop']
+// errorLevel values per VDA 5050 version: 2.x has WARNING and FATAL only.
+const LEVELS_V2 = ['WARNING', 'FATAL']
+const LEVELS_V3 = ['WARNING', 'URGENT', 'CRITICAL', 'FATAL']
 const KINDS = ['not-json', 'schema', 'wrong-serial', 'wrong-version']
 
 function paramsText(params?: Record<string, unknown>): string {
@@ -46,6 +54,10 @@ function FailurePanel({ robots: allRobots, failures, readOnly = false }: { robot
   const [count, setCount] = useState('1')
   const [speed, setSpeed] = useState('2')
   const [every, setEvery] = useState('5')
+  const [actionType, setActionType] = useState('pick')
+  const [errorLevel, setErrorLevel] = useState('FATAL')
+  const [errorType, setErrorType] = useState('injectedError')
+  const [errorText, setErrorText] = useState('')
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<Result | null>(null)
 
@@ -77,15 +89,19 @@ function FailurePanel({ robots: allRobots, failures, readOnly = false }: { robot
     UNRESPONSIVE: [duration, 1, 300] as [string, number, number],
     SPEED: [speed, 0.1, 5] as [string, number, number],
     BATCHED_STATE: [every, 2, 30] as [string, number, number],
+    ACTION_FAILURE: [count, 1, 10] as [string, number, number],
   }[
-    failure as 'LOW_BATTERY' | 'DISCONNECT' | 'INVALID_PAYLOAD' | 'UNRESPONSIVE' | 'SPEED' | 'BATCHED_STATE'
+    failure as 'LOW_BATTERY' | 'DISCONNECT' | 'INVALID_PAYLOAD' | 'UNRESPONSIVE' | 'SPEED' | 'BATCHED_STATE' | 'ACTION_FAILURE'
   ]
+  const levels = robot?.vdaMajor === 'v2' ? LEVELS_V2 : LEVELS_V3
+  const levelValue = levels.includes(errorLevel) ? errorLevel : 'WARNING'
+  const errorInvalid = failure === 'ERROR' && !/^[A-Za-z0-9_]{1,64}$/.test(errorType)
   // The backend takes whole numbers only, except the speed (decimals).
   const numberPattern = failure === 'SPEED' ? /^\d+(\.\d+)?$/ : /^\d+$/
-  const invalid = range !== undefined && !(numberPattern.test(range[0].trim()) && Number(range[0]) >= range[1] && Number(range[0]) <= range[2])
+  const invalid = errorInvalid || range !== undefined && !(numberPattern.test(range[0].trim()) && Number(range[0]) >= range[1] && Number(range[0]) <= range[2])
   const clearBlocked = needsRoute
     ? status !== 'BLOCKED'
-    : ['LOW_BATTERY', 'SPEED', 'BATCHED_STATE'].includes(failure) && injected !== undefined && !injected.includes(failure)
+    : ['LOW_BATTERY', 'SPEED', 'BATCHED_STATE', 'ACTION_FAILURE', 'ERROR'].includes(failure) && injected !== undefined && !injected.includes(failure)
 
   function currentParams(): Record<string, unknown> {
     if (failure === 'LOW_BATTERY') return { level: Number(level) }
@@ -94,6 +110,10 @@ function FailurePanel({ robots: allRobots, failures, readOnly = false }: { robot
     if (failure === 'SPEED') return { m_per_s: Number(speed) }
     if (failure === 'BATCHED_STATE') return { every_s: Number(every) }
     if (failure === 'INVALID_PAYLOAD') return { kind, count: Number(count) }
+    if (failure === 'ACTION_FAILURE') return { action_type: actionType, count: Number(count) }
+    if (failure === 'ERROR') {
+      return { level: levelValue, type: errorType, ...(errorText ? { description: errorText } : {}) }
+    }
     return {}
   }
 
@@ -172,6 +192,42 @@ function FailurePanel({ robots: allRobots, failures, readOnly = false }: { robot
             <input type="number" min={2} max={30} value={every} onChange={(e) => setEvery(e.target.value)} />
           </label>
         )}
+        {failure === 'ACTION_FAILURE' && (
+          <>
+            <label>
+              Action type
+              <select value={actionType} onChange={(e) => setActionType(e.target.value)}>
+                {ACTION_TYPES.map((a) => (
+                  <option key={a} value={a}>{a}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Count
+              <input type="number" min={1} max={10} value={count} onChange={(e) => setCount(e.target.value)} />
+            </label>
+          </>
+        )}
+        {failure === 'ERROR' && (
+          <>
+            <label>
+              Error level
+              <select value={levelValue} onChange={(e) => setErrorLevel(e.target.value)}>
+                {levels.map((l) => (
+                  <option key={l} value={l}>{l}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Error type
+              <input type="text" maxLength={64} value={errorType} onChange={(e) => setErrorType(e.target.value)} />
+            </label>
+            <label>
+              Description
+              <input type="text" maxLength={200} value={errorText} onChange={(e) => setErrorText(e.target.value)} />
+            </label>
+          </>
+        )}
         {failure === 'INVALID_PAYLOAD' && (
           <>
             <label>
@@ -214,7 +270,8 @@ function FailurePanel({ robots: allRobots, failures, readOnly = false }: { robot
         <p className="muted">The robot stays connected but stops answering: no state, orders and commands ignored, while it keeps driving.</p>
       )}
       {FAILURE_ENDS[failure] && <p className="muted">{FAILURE_ENDS[failure]}</p>}
-      {invalid && <p className="muted">Enter a number between {range[1]} and {range[2]}</p>}
+      {errorInvalid && <p className="muted">Error type: 1 to 64 letters, digits or underscores</p>}
+      {!errorInvalid && invalid && range && <p className="muted">Enter a number between {range[1]} and {range[2]}</p>}
       {injected && injected.length > 0 && (
         <p className="muted">Injected: {injected.map((name) => TYPES.find((t) => t.value === name)?.label ?? name).join(', ')}</p>
       )}

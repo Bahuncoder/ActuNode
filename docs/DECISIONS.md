@@ -1344,3 +1344,30 @@ interviewee's own setup (INTERVIEW_GUIDE.md, "Follow-up call").
 **Consequences.** The product moves from single checks to a suite an outside team can run. The adapter SDK and edge
 gateway stay unstarted until users ask for them (vision p. 14). Revenue is not tracked in this phase.
 
+## D-72 · Week 18: the master-control pack, two injections, good and bad master-control habits
+7 Dec 2026 · Accepted (founder: "start on week 18")
+
+**Context.** Phase 3 (D-71) needs scenarios where ActuNode plays the robot and checks what an outside master control
+does. The simulator could not fail one action on purpose or raise an error at a chosen level.
+
+**Decision.**
+1. Two injections. `ACTION_FAILURE` {action_type: pick|drop, count 1-10}: the next matching order action ends FAILED
+   and the order still finishes (D-69). `ERROR` {level, type, description}: the error stays in state until cleared;
+   the levels are the robot's VDA version's (2.x: WARNING, FATAL; 3.0: all four), anything else is a 422. FATAL takes
+   the existing batteryEmpty path: the robot stops, the mission is FAILED, new orders and updates are refused; after a
+   clear a `cancelOrder` frees it.
+2. `packs/master-control/`: the three fleet-manager scenarios (moved from examples/fleet_manager) and three new ones,
+   all with `rules: all`: failed_action (the next job follows a failed drop), error_levels (dispatch goes on through a
+   WARNING, stops during FATAL), short_disconnect (the same order continues after a 5 s broken connection).
+3. The example fleet manager gets a good default and a bad habit for each: `--failed-action finished|stuck`,
+   `--errors level|strict|ignore` (strict is the integrator's report: orders withheld on any error),
+   `--reconnect keep|resend`. Its orders now drop what the robot reports carrying and pick otherwise.
+4. e2e proves each good option passes and each bad one fails, checked at the step meant to catch it; robot_03 is freed
+   before and after every case.
+5. "An order refused for another map" moves to Week 20 with `mapVersion`: a scenario cannot make an outside master
+   control send another map, so it belongs with the map work.
+
+**Consequences.** A master-control team can point its own system at robot_03 and run the pack. The bad options found
+three test-setup problems before they could pass for real results (a stale order between cases, a leftover load, a
+stuck check that read other orders' actions); each is fixed at its cause.
+

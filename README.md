@@ -54,7 +54,7 @@ so you can replay them** against the system under test, with no physical fleet.
 
 ### Failure injection
 
-Seven failures, from the Failure injection panel or `POST /api/failures`, on simulated robots
+Nine failures, from the Failure injection panel or `POST /api/failures`, on simulated robots
 ([D-42](docs/DECISIONS.md), [D-48](docs/DECISIONS.md)):
 
 | Failure | What the robot does | Parameters (default) | Clear |
@@ -66,6 +66,8 @@ Seven failures, from the Failure injection panel or `POST /api/failures`, on sim
 | `UNRESPONSIVE` | Stays connected (`ONLINE`, no last will) but sends no state and ignores `order` and `instantActions` for `duration_s`, while it keeps driving its current order; then answers again (`headerId`s continue). A fleet manager must notice stale state (the plan's "timeouts" failure) | `duration_s` 1–300 (10) | no, ends by itself |
 | `SPEED` | Drives at `m_per_s` until cleared (normally 1 m/s); its factsheet `speedMax` follows. For fast robots: does the fleet manager extend the base in time on dense routes? | `m_per_s` 0.1–5.0 (2.0) | yes, normal speed restored |
 | `BATCHED_STATE` | Sends its state only every `every_s` s, not at each node or other event, so one state can report several nodes passed; explicit state requests are still answered. A fleet manager must accept several nodes reported at once | `every_s` 2–30 (5) | yes, normal state sending restored |
+| `ACTION_FAILURE` | The next `count` order actions of `action_type` end `FAILED` (result description "injected failure") instead of running; the order goes on and finishes. A failed pick leaves no load, a failed drop keeps it | `action_type` `pick` / `drop` (required), `count` 1–10 (1) | yes, pending failures removed |
+| `ERROR` | Adds an error to `errors` in every state until cleared. `FATAL` also stops the robot like an empty battery (order `FAILED`, kept; new orders and updates refused); other levels only report | `level` (required: 2.x `WARNING` / `FATAL`; 3.0 also `URGENT` / `CRITICAL`; another level is a 422), `type` (`injectedError`), `description` up to 200 characters | yes, error removed |
 
 ![Failure injection panel with the disconnect parameters](docs/images/failures.png)
 

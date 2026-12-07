@@ -2,9 +2,10 @@
 # escalate? ActuNode blocks the robot your fleet manager is driving and watches what it sends back.
 #
 #   1. your fleet manager drives robot_03 (its own master control login: README, "Connecting your fleet manager")
-#   2. actunode test examples/fleet_manager/blocked_path_reaction.yaml
+#   2. actunode test packs/master-control/blocked_path_reaction.yaml
 #
-# With the example fleet manager in this folder: --policy cancel, reroute or escalate pass; ignore fails.
+# With the example fleet manager in examples/fleet_manager: --policy cancel, reroute or escalate pass; ignore fails.
+rules: all
 name: The fleet manager reacts to a blocked path within 10 s
 description: >
   robot_03 is on an order from the fleet manager under test. ActuNode blocks its path; the robot stops and

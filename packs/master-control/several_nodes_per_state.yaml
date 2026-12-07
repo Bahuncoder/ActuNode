@@ -1,9 +1,10 @@
 # A robot that reports state only now and then passes several nodes between two states: does your fleet manager cope?
 #
 #   1. your fleet manager drives robot_03 (its own master control login: README, "Connecting your fleet manager")
-#   2. actunode test examples/fleet_manager/several_nodes_per_state.yaml
+#   2. actunode test packs/master-control/several_nodes_per_state.yaml
 #
-# With the example fleet manager in this folder: --spacing 2 --progress any passes; --progress strict fails.
+# With the example fleet manager in examples/fleet_manager: --spacing 2 --progress any passes; --progress strict fails.
+rules: all
 name: The fleet manager accepts a state that reports several nodes passed at once
 description: >
   robot_03 is on an order from the fleet manager under test, on a map with a node every few metres. ActuNode

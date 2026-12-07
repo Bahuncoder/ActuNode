@@ -73,6 +73,8 @@ Response: `{ "order_id": "…", "topic": "…", "warning": "optional identity wa
 | UNRESPONSIVE | integer `duration_s` 1–300 / 10 | no |
 | SPEED | number `m_per_s` 0.1–5.0 / 2.0 | yes |
 | BATCHED_STATE | integer `every_s` 2–30 / 5 | yes |
+| ACTION_FAILURE | `action_type:pick|drop` (required); integer `count` 1–10 / 1 | yes |
+| ERROR | `level:WARNING|URGENT|CRITICAL|FATAL` (required; 2.x robots: WARNING or FATAL, else 422); `type` `[A-Za-z0-9_]{1,64}` / injectedError; `description` up to 200 | yes |
 
 Clear takes no parameters. MQTT command: `{injectionId,timestamp,robotId,failure,action,params}` on `actunode/v1/sim/<serial>/inject`. See [failures.py](../../backend/app/failures.py).
 

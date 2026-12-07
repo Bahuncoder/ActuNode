@@ -529,6 +529,8 @@ export const FAILURE_LABELS: Record<string, string> = {
   UNRESPONSIVE: 'Unresponsive',
   SPEED: 'Speed',
   BATCHED_STATE: 'Batched state',
+  ACTION_FAILURE: 'Action failure',
+  ERROR: 'Error',
 }
 
 export function failureLabel(code: unknown): string {

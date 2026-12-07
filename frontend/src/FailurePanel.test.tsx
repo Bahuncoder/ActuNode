@@ -20,6 +20,10 @@ function robot(missionStatus: string, errors: unknown[] = [], injectedFailures?:
   }
 }
 
+function v3robot(): Robot {
+  return { ...robot('IDLE'), vdaMajor: 'v3' }
+}
+
 function stubFetch(response: { ok: boolean; status?: number; body?: unknown } = { ok: true }) {
   const fetchMock = vi.fn().mockResolvedValue({ ok: response.ok, status: response.status ?? 200, json: async () => response.body ?? {} })
   vi.stubGlobal('fetch', fetchMock)
@@ -44,7 +48,7 @@ describe('FailurePanel', () => {
   it('offers the failure types', () => {
     render(<FailurePanel robots={[robot('IDLE')]} failures={[]} />)
     const labels = [...(screen.getByLabelText('Failure type') as HTMLSelectElement).options].map((o) => o.text)
-    expect(labels).toEqual(['Blocked path', 'Low battery', 'Disconnect', 'Invalid payload', 'Unresponsive', 'Speed', 'Batched state'])
+    expect(labels).toEqual(['Blocked path', 'Low battery', 'Disconnect', 'Invalid payload', 'Unresponsive', 'Speed', 'Batched state', 'Action failure', 'Error'])
   })
 
   it('sends BLOCKED_PATH with no params', async () => {
@@ -210,6 +214,49 @@ describe('FailurePanel', () => {
     render(<FailurePanel robots={[robot('IDLE')]} failures={failures} />)
     expect(screen.getByText(/duration_s=30/)).toBeTruthy()
     expect(screen.getByText(/mode=offline/)).toBeTruthy()
+  })
+
+  it('sends ACTION_FAILURE with its action type and count, refuses a count out of range, and clears', async () => {
+    const fetchMock = stubFetch()
+    render(<FailurePanel robots={[robot('IDLE')]} failures={[]} />)
+    choose('ACTION_FAILURE')
+    inject()
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+    expect(sent(fetchMock)).toEqual({
+      robot_id: 'robot_01', failure: 'ACTION_FAILURE', action: 'inject', params: { action_type: 'pick', count: 1 },
+    })
+    setValue('Action type', 'drop')
+    setValue('Count', '11')
+    expect((screen.getByRole('button', { name: 'Inject' }) as HTMLButtonElement).disabled).toBe(true)
+    setValue('Count', '3')
+    inject()
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body).params).toEqual({ action_type: 'drop', count: 3 })
+    expect((screen.getByRole('button', { name: 'Clear' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('sends ERROR with level, type and an optional description; refuses a bad type', async () => {
+    const fetchMock = stubFetch()
+    render(<FailurePanel robots={[v3robot()]} failures={[]} />)
+    choose('ERROR')
+    inject()
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+    expect(sent(fetchMock).params).toEqual({ level: 'FATAL', type: 'injectedError' })
+    setValue('Error type', 'bad type')
+    expect((screen.getByRole('button', { name: 'Inject' }) as HTMLButtonElement).disabled).toBe(true)
+    setValue('Error type', 'scanner_1')
+    setValue('Error level', 'URGENT')
+    setValue('Description', 'dirty')
+    inject()
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body).params).toEqual({ level: 'URGENT', type: 'scanner_1', description: 'dirty' })
+  })
+
+  it('offers only WARNING and FATAL for a VDA 5050 2.x robot', () => {
+    render(<FailurePanel robots={[{ ...robot('IDLE'), vdaMajor: 'v2' }]} failures={[]} />)
+    choose('ERROR')
+    const options = [...(screen.getByLabelText('Error level') as HTMLSelectElement).options].map((o) => o.value)
+    expect(options).toEqual(['WARNING', 'FATAL'])
   })
 })
 

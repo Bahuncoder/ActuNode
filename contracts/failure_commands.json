@@ -111,5 +111,44 @@
     "params": {},
     "robotId": "fail_20",
     "timestamp": "2026-01-01T00:00:00.000Z"
+  },
+  {
+    "action": "inject",
+    "failure": "ACTION_FAILURE",
+    "injectionId": "inj-00000000",
+    "params": {
+      "action_type": "pick",
+      "count": 2
+    },
+    "robotId": "fail_20",
+    "timestamp": "2026-01-01T00:00:00.000Z"
+  },
+  {
+    "action": "inject",
+    "failure": "ERROR",
+    "injectionId": "inj-00000000",
+    "params": {
+      "description": "dirty",
+      "level": "FATAL",
+      "type": "scannerDirty"
+    },
+    "robotId": "fail_20",
+    "timestamp": "2026-01-01T00:00:00.000Z"
+  },
+  {
+    "action": "clear",
+    "failure": "ACTION_FAILURE",
+    "injectionId": "inj-00000000",
+    "params": {},
+    "robotId": "fail_20",
+    "timestamp": "2026-01-01T00:00:00.000Z"
+  },
+  {
+    "action": "clear",
+    "failure": "ERROR",
+    "injectionId": "inj-00000000",
+    "params": {},
+    "robotId": "fail_20",
+    "timestamp": "2026-01-01T00:00:00.000Z"
   }
 ]

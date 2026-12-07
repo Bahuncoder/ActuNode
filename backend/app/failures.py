@@ -52,6 +52,19 @@ class BatchedStateParams(_Params):
     every_s: int = Field(5, ge=2, le=30)
 
 
+class ActionFailureParams(_Params):
+    # the order actions the simulator executes (simulator/protocol.py SUPPORTED_ACTIONS)
+    action_type: Literal["pick", "drop"]
+    count: int = Field(1, ge=1, le=10)
+
+
+class ErrorParams(_Params):
+    # which levels the robot's VDA 5050 version has is checked once the robot is known (ERROR_LEVELS)
+    level: Literal["WARNING", "URGENT", "CRITICAL", "FATAL"]
+    type: str = Field("injectedError", pattern=r"^[A-Za-z0-9_]{1,64}$")
+    description: str | None = Field(None, max_length=200)
+
+
 class InvalidPayloadParams(_Params):
     kind: Literal["not-json", "schema", "wrong-serial", "wrong-version"] = "schema"
     count: int = Field(1, ge=1, le=10)
@@ -65,7 +78,11 @@ PARAMS = {
     "UNRESPONSIVE": UnresponsiveParams,
     "SPEED": SpeedParams,
     "BATCHED_STATE": BatchedStateParams,
+    "ACTION_FAILURE": ActionFailureParams,
+    "ERROR": ErrorParams,
 }
+# errorLevel values per VDA 5050 major version (2.1 state schema has WARNING and FATAL only).
+ERROR_LEVELS = {"v2": ("WARNING", "FATAL"), "v3": ("WARNING", "URGENT", "CRITICAL", "FATAL")}
 # Failures that end by themselves cannot be cleared: why.
 NO_CLEAR = {
     "DISCONNECT": "DISCONNECT ends by itself after duration_s",
@@ -77,7 +94,15 @@ NO_CLEAR = {
 class FailureRequest(BaseModel):
     robot_id: str = Field(pattern=vda5050.ROBOT_ID_FIELD, examples=["robot_01"])
     failure: Literal[
-        "BLOCKED_PATH", "LOW_BATTERY", "DISCONNECT", "INVALID_PAYLOAD", "UNRESPONSIVE", "SPEED", "BATCHED_STATE"
+        "BLOCKED_PATH",
+        "LOW_BATTERY",
+        "DISCONNECT",
+        "INVALID_PAYLOAD",
+        "UNRESPONSIVE",
+        "SPEED",
+        "BATCHED_STATE",
+        "ACTION_FAILURE",
+        "ERROR",
     ] = "BLOCKED_PATH"
     action: Literal["inject", "clear"] = "inject"
     params: dict = Field(default_factory=dict)
@@ -92,7 +117,7 @@ class FailureRequest(BaseModel):
                 raise ValueError("clear takes no params")
             return self
         try:
-            self.params = PARAMS[self.failure](**self.params).model_dump()
+            self.params = PARAMS[self.failure](**self.params).model_dump(exclude_none=True)
         except ValidationError as error:
             # Re-raise so the 422 locates the field under params: ["body", "params", "<field>"].
             raise ValidationError.from_exception_data(
@@ -139,6 +164,14 @@ def inject_failure(request: FailureRequest, http: Request) -> dict:
         # Older simulators do not report the list; those clear as before.
         if "LOW_BATTERY" not in injected:
             raise HTTPException(409, f"{request.robot_id} has no injected LOW_BATTERY to clear")
+    if request.failure == "ERROR" and request.action == "inject":
+        allowed = ERROR_LEVELS.get(robot["vdaMajor"], ERROR_LEVELS["v3"])
+        if request.params["level"] not in allowed:
+            raise HTTPException(
+                422,
+                f"level {request.params['level']} does not exist in VDA 5050 {robot['vdaMajor']}; "
+                f"use one of {list(allowed)}",
+            )
     blocked = request.failure == "BLOCKED_PATH"
     if blocked and request.action == "inject" and status not in ON_ROUTE:
         raise HTTPException(409, f"{request.robot_id} is {status}; {request.failure} needs a robot on a route")

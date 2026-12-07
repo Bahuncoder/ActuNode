@@ -185,6 +185,21 @@ def test_speed_and_batched_state_scenarios_take_float_and_int_params_and_clear()
     assert "steps[1].inject.failure" in errors("name: x\nsteps:\n  - inject: {robot: r, failure: SPEEDY}")
 
 
+def test_action_failure_and_error_scenarios_take_text_and_int_params_and_clear():
+    text = (
+        "name: x\nsteps:\n"
+        "  - inject: {robot: r, failure: ACTION_FAILURE, params: {action_type: pick, count: 2}}\n"
+        "  - inject: {robot: r, failure: ERROR, params: {level: FATAL, type: scannerDirty, description: dirty}}\n"
+        "  - clear: {robot: r, failure: ACTION_FAILURE}\n"
+        "  - clear: {robot: r, failure: ERROR}"
+    )
+    steps = parse(text, P).steps
+    assert steps[0].params == {"action_type": "pick", "count": 2}
+    assert steps[1].params == {"level": "FATAL", "type": "scannerDirty", "description": "dirty"}
+    assert [s.failure for s in steps[2:]] == ["ACTION_FAILURE", "ERROR"]
+    assert "steps[1].clear.failure" in errors("name: x\nsteps:\n  - clear: {robot: r, failure: DISCONNECT}")
+
+
 @pytest.mark.parametrize("value", [".nan", ".inf", "-.inf"])
 def test_non_finite_float_params_are_refused_at_parse_time(value):
     text = f"name: x\nsteps:\n  - inject: {{robot: r, failure: SPEED, params: {{m_per_s: {value}}}}}"

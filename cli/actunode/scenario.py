@@ -49,9 +49,17 @@ MissionStatus = Literal["IDLE", "ACCEPTED", "MOVING", "BLOCKED", "WAITING", "COM
 # 2.x spells it CONNECTIONBROKEN, 3.0 CONNECTION_BROKEN; either is accepted and matches both.
 Connection = Literal["ONLINE", "OFFLINE", "CONNECTIONBROKEN", "CONNECTION_BROKEN"]
 Failure = Literal[
-    "BLOCKED_PATH", "LOW_BATTERY", "DISCONNECT", "INVALID_PAYLOAD", "UNRESPONSIVE", "SPEED", "BATCHED_STATE"
+    "BLOCKED_PATH",
+    "LOW_BATTERY",
+    "DISCONNECT",
+    "INVALID_PAYLOAD",
+    "UNRESPONSIVE",
+    "SPEED",
+    "BATCHED_STATE",
+    "ACTION_FAILURE",
+    "ERROR",
 ]
-ClearableFailure = Literal["BLOCKED_PATH", "LOW_BATTERY", "SPEED", "BATCHED_STATE"]
+ClearableFailure = Literal["BLOCKED_PATH", "LOW_BATTERY", "SPEED", "BATCHED_STATE", "ACTION_FAILURE", "ERROR"]
 ErrorLevel = Literal["WARNING", "URGENT", "CRITICAL", "FATAL"]
 
 

@@ -12,7 +12,17 @@ from simulator.__main__ import step
 from simulator.messages import malformed_payload
 from simulator.publisher import RobotConnection
 from simulator.robot import BLOCKED, FAILED, MAX_PENDING_MALFORMED, MOVING, Robot
-from simulator.tests.helpers import BOTH, FakeConnection, driving_robot, make_order, official, run, types
+from simulator.tests.helpers import (
+    BOTH,
+    FakeConnection,
+    act,
+    driving_robot,
+    make_order,
+    official,
+    run,
+    run_until_done,
+    types,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / "contracts" / "failure_commands.json"
@@ -44,6 +54,14 @@ EXPECTED_RESULTS = {
     ("BATCHED_STATE", "inject", (("every_s", 7),)): "state message every 7 s",
     ("SPEED", "clear", ()): "speed restored to 1 m/s",
     ("BATCHED_STATE", "clear", ()): "state messages back to normal",
+    ("ACTION_FAILURE", "inject", (("action_type", "pick"), ("count", 2))): "next 2 pick action(s) will fail",
+    (
+        "ERROR",
+        "inject",
+        (("description", "dirty"), ("level", "FATAL"), ("type", "scannerDirty")),
+    ): "FATAL error scannerDirty injected",
+    ("ACTION_FAILURE", "clear", ()): "pending action failures cleared",
+    ("ERROR", "clear", ()): "error cleared",
 }
 # What a clear needs first (the inject with default parameters).
 PRECONDITION = {
@@ -51,7 +69,10 @@ PRECONDITION = {
     "LOW_BATTERY": "LOW_BATTERY",
     "SPEED": "SPEED",
     "BATCHED_STATE": "BATCHED_STATE",
+    "ACTION_FAILURE": "ACTION_FAILURE",
+    "ERROR": "ERROR",
 }
+PRECONDITION_PARAMS = {"ACTION_FAILURE": {"action_type": "pick"}, "ERROR": {"level": "FATAL"}}
 
 
 @BOTH
@@ -71,7 +92,9 @@ def test_every_command_of_the_backend_fixture_gives_its_exact_result(major):
         robot = driving_robot(major)
         before = robot.battery
         if entry["action"] == "clear":
-            robot.handle_command_payload(command(PRECONDITION[entry["failure"]]))
+            robot.handle_command_payload(
+                command(PRECONDITION[entry["failure"]], **PRECONDITION_PARAMS.get(entry["failure"], {}))
+            )
         assert robot.handle_command_payload(json.dumps(entry).encode()) == EXPECTED_RESULTS[key].format(
             before=before
         ), entry
@@ -913,3 +936,183 @@ def test_speed_factsheet_request_waits_while_unresponsive_and_goes_out_after():
     assert connection.factsheet_topic in [t for t, _, _ in client.published]
     assert not robot.factsheet_requested
     assert robot.factsheet_message()["physicalParameters"]["speedMax"] == 3.0
+
+
+# --- ACTION_FAILURE and ERROR (D-71) --------------------------------------------------------------------------------
+
+
+def order_with_actions(major, *actions):
+    """A short order whose first node carries the given (actionType, actionId) actions, then a drop at the end."""
+    robot = Robot("robot_01", vda_major=major)
+    order = make_order(points=((0, 0), (3, 0)))
+    order["nodes"][0]["actions"] = [
+        {"actionId": action_id, "actionType": kind, "blockingType": "HARD"} for kind, action_id in actions
+    ]
+    return robot, order
+
+
+def action_status(robot, action_id):
+    return next(a for a in robot.action_states if a["actionId"] == action_id)
+
+
+@BOTH
+def test_action_failure_fails_the_next_pick_and_leaves_no_load(major):
+    robot, order = order_with_actions(major, ("pick", "a-pick"))
+    assert robot.handle_command_payload(command("ACTION_FAILURE", action_type="pick")) == (
+        "next 1 pick action(s) will fail"
+    )
+    assert robot.injected_failures == ["ACTION_FAILURE"]
+    robot.accept_order(order)
+    robot.update(0.1)
+    robot.update(0.1)
+    failed = action_status(robot, "a-pick")
+    assert failed["actionStatus"] == "FAILED" and "injected failure" in failed[robot.v.result_key]
+    assert robot.loads == [] and robot.injected_failures == []
+    run_until_done(robot)
+    assert robot.mission_status == "COMPLETED" and robot.errors == []  # the order finishes, no error entry
+
+
+@BOTH
+def test_action_failure_fails_a_drop_and_the_robot_keeps_the_load(major):
+    robot, order = order_with_actions(major, ("pick", "a-pick"))
+    robot.handle_command_payload(command("ACTION_FAILURE", action_type="drop"))
+    robot.accept_order(order)
+    run_until_done(robot)
+    assert action_status(robot, "a-pick")["actionStatus"] == "FINISHED"
+    drop = action_status(robot, "a-drop")
+    assert drop["actionStatus"] == "FAILED" and "injected failure" in drop[robot.v.result_key]
+    assert len(robot.loads) == 1  # the drop did not happen
+    assert robot.mission_status == "COMPLETED"
+
+
+@BOTH
+def test_action_failure_counts_down_over_several_actions_and_only_hits_its_type(major):
+    robot, order = order_with_actions(major, ("pick", "a-pick"), ("drop", "d-1"), ("pick", "p-2"))
+    robot.handle_command_payload(command("ACTION_FAILURE", action_type="pick", count=2))
+    robot.accept_order(order)
+    run_until_done(robot)
+    statuses = {a["actionId"]: a["actionStatus"] for a in robot.action_states}
+    assert statuses["a-pick"] == "FAILED" and statuses["p-2"] == "FAILED"
+    assert statuses["d-1"] == "FAILED"  # no load, the simulator's own failure
+    assert robot.action_failures == {}
+
+
+def test_action_failure_clear_removes_pending_failures_and_bad_params_are_ignored():
+    robot = Robot("robot_01")
+    assert robot.handle_command_payload(command("ACTION_FAILURE", "clear")).startswith("ignored clear")
+    for params in (
+        {},
+        {"action_type": "charge"},
+        {"action_type": 1},
+        {"action_type": "pick", "count": 0},
+        {"action_type": "pick", "count": 11},
+        {"action_type": "pick", "count": True},
+        {"action_type": "pick", "x": 1},
+    ):
+        assert robot.handle_command_payload(command("ACTION_FAILURE", **params)).startswith("ignored"), params
+    assert robot.action_failures == {}
+    robot.handle_command_payload(command("ACTION_FAILURE", action_type="pick", count=3))
+    assert robot.action_failures == {"pick": 3}
+    assert robot.handle_command_payload(command("ACTION_FAILURE", "clear")) == "pending action failures cleared"
+    assert robot.action_failures == {} and robot.injected_failures == []
+
+
+@BOTH
+def test_error_non_fatal_is_reported_in_every_state_and_the_robot_keeps_working(major):
+    robot = driving_robot(major)
+    assert robot.handle_command_payload(command("ERROR", level="WARNING", type="lidarDirty", description="wipe")) == (
+        "WARNING error lidarDirty injected"
+    )
+    assert robot.injected_failures == ["ERROR"] and robot.state_requested
+    for _ in range(3):
+        robot.update(0.1)
+        [reported] = robot.state_message()["errors"]
+        assert reported["errorType"] == "lidarDirty" and reported["errorLevel"] == "WARNING"
+        assert reported["errorDescription"] == "wipe"
+    assert robot.mission_status == MOVING and robot.state_message()["driving"] is True
+    assert robot.handle_command_payload(command("ERROR", "clear")) == "error cleared"
+    assert robot.errors == [] and robot.injected_failures == []
+
+
+@BOTH
+def test_error_default_type_and_survives_a_dropped_error_of_the_same_type(major):
+    robot = driving_robot(major)
+    robot.handle_command_payload(command("ERROR", level="WARNING", type="batteryLow"))
+    robot.handle_command_payload(command("ERROR", level="WARNING"))  # replaces the first
+    assert types(robot) == ["injectedError"]
+    robot.handle_command_payload(command("ERROR", level="WARNING", type="batteryLow"))
+    robot.battery = 50
+    robot.update(0.1)  # _sync_battery_low drops "batteryLow" errors
+    assert types(robot) == ["batteryLow"]
+
+
+def test_error_levels_follow_the_vda_version():
+    for major, allowed, refused in (("v2", ("WARNING", "FATAL"), ("URGENT", "CRITICAL")), ("v3", ("URGENT",), ())):
+        robot = Robot("robot_01", vda_major=major)
+        for level in allowed:
+            assert (
+                robot.handle_command_payload(command("ERROR", level=level)) == f"{level} error injectedError injected"
+            )
+        for level in refused:
+            result = robot.handle_command_payload(command("ERROR", level=level))
+            assert result.startswith("ignored ERROR: level must be one of") and "WARNING" in result
+    robot = Robot("robot_01")
+    for params in (
+        {},
+        {"level": "SEVERE"},
+        {"level": "FATAL", "type": "bad type"},
+        {"level": "FATAL", "type": ""},
+        {"level": "FATAL", "type": "a" * 65},
+        {"level": "FATAL", "description": "x" * 201},
+        {"level": "FATAL", "description": 3},
+        {"level": "FATAL", "x": 1},
+    ):
+        assert robot.handle_command_payload(command("ERROR", **params)).startswith("ignored"), params
+    assert robot.errors == [] and robot.handle_command_payload(command("ERROR", "clear")).startswith("ignored clear")
+
+
+@BOTH
+def test_fatal_error_stops_an_active_order_like_battery_empty_and_refuses_new_orders(major):
+    robot = driving_robot(major)
+    x = robot.x
+    robot.handle_command_payload(command("ERROR", level="FATAL", type="scannerDirty"))
+    robot.update(0.1)
+    robot.update(0.1)
+    state = robot.state_message()
+    assert robot.mission_status == FAILED and robot.x == x
+    assert state["driving"] is False and robot.velocity == 0
+    assert state["orderId"] == "o-1" and state["nodeStates"]  # the order is kept, as after batteryEmpty
+    assert types(robot) == ["scannerDirty"]
+    # a new order is refused, an update of the stopped one gets the "not available" rejection
+    assert robot.accept_order(make_order(order_id="o-2")) is False
+    assert robot.order_id == "o-1"
+    update = make_order(order_id="o-1")
+    update["orderUpdateId"] = 1
+    assert robot.accept_order(update) is False
+    assert "FATAL" in robot.errors[-1]["errorDescription"]
+
+
+@BOTH
+def test_fatal_error_clear_lets_the_robot_work_again_like_a_recharged_battery(major):
+    robot = driving_robot(major)
+    robot.handle_command_payload(command("ERROR", level="FATAL"))
+    robot.update(0.1)
+    robot.update(0.1)
+    robot.handle_command_payload(command("ERROR", "clear"))
+    assert robot.errors == [] and robot.mission_status == FAILED  # stays FAILED, as after batteryEmpty recovers
+    # As after batteryEmpty: the stopped order stays until a cancelOrder frees the robot, then a new order is taken.
+    assert robot.accept_order(make_order(order_id="o-2")) is False
+    act(robot, "cancelOrder", orderId="o-1")
+    assert robot.accept_order(make_order(order_id="o-2", points=((robot.x, robot.y), (robot.x + 2, robot.y))))
+    run_until_done(robot)
+    assert robot.mission_status == "COMPLETED"
+
+
+def test_fatal_error_on_an_idle_robot_refuses_orders_until_cleared():
+    robot = Robot("robot_01")
+    robot.handle_command_payload(command("ERROR", level="FATAL"))
+    robot.update(0.1)
+    assert robot.mission_status == "IDLE"
+    assert robot.accept_order(make_order()) is False
+    robot.handle_command_payload(command("ERROR", "clear"))
+    assert robot.accept_order(make_order()) is True
